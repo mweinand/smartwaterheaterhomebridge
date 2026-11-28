@@ -5,6 +5,12 @@ import { App } from './App';
 const response = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
+function withEmptyLogs(fetchDetails: (url: string, options: RequestInit) => Promise<Response>) {
+  return (url: string, options: RequestInit) => url.endsWith('/logs')
+    ? Promise.resolve(response({ success: true, data: [] }))
+    : fetchDetails(url, options);
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   window.history.replaceState(null, '', '/admin/');
@@ -104,7 +110,7 @@ test('links to an encoded device URL and displays details from the per-device AP
       units: 'F', availableModes: ['Hybrid', 'Electric'], signalStrength: '-42',
     },
   }));
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withEmptyLogs(fetchMock));
   await act(async () => { render(<App />); });
   expect(fetchMock.mock.calls[0][0]).toBe('/water-heaters/one%20two');
   expect(screen.getByRole('link', { name: 'All water heaters' }).getAttribute('href')).toBe('/admin/');
@@ -135,10 +141,10 @@ test('displays every known stored field without inventing temperature units', as
     ['unConnectNumber', 'Unconnect number', 'disconnect'], ['addressData', 'Address data', 'address'],
     ['signalStrength', 'Signal strength', 'signal'],
   ];
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
+  vi.stubGlobal('fetch', withEmptyLogs(vi.fn().mockResolvedValue(response({
     success: true,
     data: { deviceId: 'one', lastUpdated: '2026-01-01', ...Object.fromEntries(fields.map(([key, , value]) => [key, value])) },
-  })));
+  }))));
   await act(async () => { render(<App />); });
   for (const [, label, value] of fields) {
     const expected = value === '' || Array.isArray(value) && value.length === 0 ? 'Unknown' : String(value);
@@ -152,7 +158,7 @@ test('detail page retains stale data on failed refresh and recovers', async () =
     .mockResolvedValueOnce(response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01', mode: 'Hybrid' } }))
     .mockResolvedValueOnce(response({}, 404))
     .mockResolvedValueOnce(response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-02', mode: 'Electric' } }));
-  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('fetch', withEmptyLogs(fetchMock));
   await act(async () => { render(<App />); });
   expect(screen.getByText('Hybrid')).toBeTruthy();
   await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
@@ -180,9 +186,9 @@ test.each([
 
 test('detail page reports an initial 404 and retries', async () => {
   window.history.replaceState(null, '', '/admin/water-heaters/one');
-  vi.stubGlobal('fetch', vi.fn()
+  vi.stubGlobal('fetch', withEmptyLogs(vi.fn()
     .mockResolvedValueOnce(response({}, 404))
-    .mockResolvedValueOnce(response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } })));
+    .mockResolvedValueOnce(response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } }))));
   await act(async () => { render(<App />); });
   expect(screen.getByRole('alert').textContent).toContain('Water heater not found');
   await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
@@ -205,4 +211,72 @@ test('detail request is aborted on navigation and a new device does not show old
   render(<App />);
   expect(screen.getByRole('heading', { name: 'Water heater: two' })).toBeTruthy();
   expect(screen.queryByText('one')).toBeNull();
+});
+
+test('lists downloadable CSV logs newest first and loads them only once', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  const fetchMock = vi.fn((url: string) => Promise.resolve(url.endsWith('/logs')
+    ? response({ success: true, data: ['one-20260101.csv', 'one-20260103.csv', 'one-20260102.csv'] })
+    : response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } })));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { render(<App />); });
+  const links = screen.getAllByRole('link').filter(link => link.hasAttribute('download'));
+  expect(links.map(link => link.textContent)).toEqual(['one-20260103.csv', 'one-20260102.csv', 'one-20260101.csv']);
+  expect(links[0].getAttribute('href')).toBe('/water-heaters/one/logs/one-20260103.csv');
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/logs'))).toHaveLength(1);
+});
+
+test('reports invalid CSV responses without hiding heater details', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(url.endsWith('/logs')
+    ? response({ success: true, data: ['other-20260101.csv'] })
+    : response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01', mode: 'Hybrid' } }))));
+  await act(async () => { render(<App />); });
+  expect(screen.getByRole('alert').textContent).toContain('Invalid CSV log response');
+  expect(screen.getByText('Hybrid')).toBeTruthy();
+});
+
+test('reports CSV request errors and timeouts independently of heater details', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  const detail = response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } });
+  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(url.endsWith('/logs')
+    ? response({}, 500) : detail.clone())));
+  const { unmount } = render(<App />);
+  await act(async () => {});
+  expect(screen.getByRole('alert').textContent).toContain('Request failed (HTTP 500)');
+  unmount();
+
+  vi.stubGlobal('fetch', vi.fn((url: string, options: RequestInit) => url.endsWith('/logs')
+    ? new Promise<Response>((_resolve, reject) => {
+      options.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    })
+    : Promise.resolve(detail.clone())));
+  await act(async () => { render(<App />); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(screen.getByRole('alert').textContent).toContain('Request timed out');
+  expect(screen.getByText('Device ID').nextElementSibling?.textContent).toBe('one');
+});
+
+test('shows loading and empty CSV states and aborts a pending list on unmount', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  let signal: AbortSignal | undefined;
+  vi.stubGlobal('fetch', vi.fn((url: string, options: RequestInit) => {
+    if (!url.endsWith('/logs')) {
+      return Promise.resolve(response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } }));
+    }
+    signal = options.signal ?? undefined;
+    return new Promise<Response>(() => {});
+  }));
+  const { unmount } = render(<App />);
+  await act(async () => {});
+  expect(screen.getByRole('status').textContent).toContain('Loading CSV logs');
+  unmount();
+  expect(signal?.aborted).toBe(true);
+
+  vi.stubGlobal('fetch', withEmptyLogs(vi.fn().mockResolvedValue(response({
+    success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' },
+  }))));
+  await act(async () => { render(<App />); });
+  expect(screen.getByText('No CSV logs available.')).toBeTruthy();
 });

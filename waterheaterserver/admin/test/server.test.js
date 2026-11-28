@@ -16,8 +16,9 @@ test('serves admin assets without interfering with the API or ingest', async t =
   const store = new WaterHeaterStore();
   const app = express();
   app.use(express.json());
-  app.use('/~branecky', IngestRouter(store, new CsvWriter(logs)));
-  app.use('/water-heaters', WaterHeatersRouter(store));
+  const csvWriter = new CsvWriter(logs);
+  app.use('/~branecky', IngestRouter(store, csvWriter));
+  app.use('/water-heaters', WaterHeatersRouter(store, csvWriter));
   app.use('/admin', AdminRouter());
   const server = app.listen(0);
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
@@ -55,5 +56,15 @@ test('serves admin assets without interfering with the API or ingest', async t =
   assert.equal(details.data.deviceId, 'test-device');
   assert.equal(details.data.mode, 'Hybrid');
   assert.equal(details.data.setPoint, 120);
+  const logsResponse = await fetch(`${base}/water-heaters/test-device/logs`);
+  assert.equal(logsResponse.status, 200);
+  const logsList = await logsResponse.json();
+  assert.equal(logsList.success, true);
+  assert.equal(logsList.data.length, 1);
+  assert.match(logsList.data[0], /^test-device-\d{8}\.csv$/);
+  const download = await fetch(`${base}/water-heaters/test-device/logs/${logsList.data[0]}`);
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('content-disposition'), /^attachment;/);
+  assert.match(await download.text(), /test-device/);
   assert.equal((await fetch(`${base}/water-heaters/missing`)).status, 404);
 });

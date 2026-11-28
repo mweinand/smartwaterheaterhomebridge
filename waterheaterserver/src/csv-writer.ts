@@ -1,9 +1,19 @@
-import { mkdir, open, readdir, unlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { validateDeviceId } from './device-id.js';
 import type { WaterHeater } from './waterheater.js';
 
 type WaterHeaterState = ReturnType<WaterHeater['toStorage']>;
+
+export function isDailyCsvFilename(deviceId: string, filename: string): boolean {
+    const prefix = `${deviceId}-`;
+    return filename.startsWith(prefix) && /^\d{8}\.csv$/.test(filename.slice(prefix.length));
+}
+
+function isMissing(error: unknown): boolean {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
 
 export class CsvWriteError extends Error {
     constructor(cause: unknown) {
@@ -42,6 +52,52 @@ export class CsvWriter {
         }
     }
 
+    private async checkedDeviceDirectory(deviceId: string): Promise<string> {
+        validateDeviceId(deviceId);
+        const directory = join(this.logsDirectory, deviceId);
+        const info = await lstat(directory);
+        if (!info.isDirectory()) throw new Error('CSV log directory is not a directory');
+        return directory;
+    }
+
+    async listWaterHeaterLogs(deviceId: string): Promise<string[]> {
+        return this.withDeviceLock(deviceId, async () => {
+            try {
+                const directory = await this.checkedDeviceDirectory(deviceId);
+                return (await readdir(directory, { withFileTypes: true }))
+                    .filter(entry => entry.isFile() && isDailyCsvFilename(deviceId, entry.name))
+                    .map(entry => entry.name)
+                    .sort()
+                    .reverse();
+            } catch (error) {
+                if (isMissing(error)) return [];
+                throw error;
+            }
+        });
+    }
+
+    async openWaterHeaterLog(deviceId: string, filename: string) {
+        validateDeviceId(deviceId);
+        if (!isDailyCsvFilename(deviceId, filename)) return null;
+        return this.withDeviceLock(deviceId, async () => {
+            try {
+                const directory = await this.checkedDeviceDirectory(deviceId);
+                const file = await open(join(directory, filename), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+                try {
+                    if ((await file.stat()).isFile()) return file;
+                } catch (error) {
+                    await file.close();
+                    throw error;
+                }
+                await file.close();
+                return null;
+            } catch (error) {
+                if (isMissing(error) || (error instanceof Error && 'code' in error && error.code === 'ELOOP')) return null;
+                throw error;
+            }
+        });
+    }
+
     async writeWaterHeaterState(state: WaterHeaterState): Promise<void> {
         validateDeviceId(state.deviceId);
         const date = state.lastUpdated.toISOString().slice(0, 10).replaceAll('-', '');
@@ -64,10 +120,8 @@ export class CsvWriter {
                 await file.close();
             }
 
-            const prefix = `${state.deviceId}-`;
             const files = (await readdir(directory, { withFileTypes: true }))
-                .filter(entry => entry.isFile() && entry.name.startsWith(prefix)
-                    && /^\d{8}\.csv$/.test(entry.name.slice(prefix.length)))
+                .filter(entry => entry.isFile() && isDailyCsvFilename(state.deviceId, entry.name))
                 .map(entry => entry.name)
                 .sort()
                 .reverse();

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { formatDate } from './formatDate';
 import { usePolling } from './usePolling';
 
@@ -66,6 +66,59 @@ function parseHeaterDetails(value: unknown, deviceId: string): HeaterDetails {
   return data as HeaterDetails;
 }
 
+function CsvLogs({ deviceId }: { deviceId: string }) {
+  const [files, setFiles] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const url = `/water-heaters/${encodeURIComponent(deviceId)}/logs`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let disposed = false;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15_000);
+    async function load() {
+      try {
+        const response = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error(`Request failed (HTTP ${response.status})`);
+        const value: unknown = await response.json();
+        if (typeof value !== 'object' || value === null || !('success' in value) || value.success !== true
+          || !('data' in value) || !Array.isArray(value.data)
+          || !value.data.every((filename: unknown) => typeof filename === 'string'
+            && filename.startsWith(`${deviceId}-`) && /^\d{8}\.csv$/.test(filename.slice(deviceId.length + 1)))) {
+          throw new Error('Invalid CSV log response');
+        }
+        if (!disposed && !controller.signal.aborted) setFiles([...value.data].sort().reverse());
+      } catch (reason) {
+        if (!disposed) setError(timedOut ? 'Request timed out' : reason instanceof Error ? reason.message : 'Unable to load CSV logs');
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+      clearTimeout(timeout);
+    };
+  }, [deviceId, url]);
+
+  return (
+    <section>
+      <h2>CSV logs</h2>
+      {error && <p role="alert" className="error">Could not load CSV logs: {error}.</p>}
+      {files === null && !error && <p role="status">Loading CSV logs...</p>}
+      {files !== null && (files.length === 0
+        ? <p>No CSV logs available.</p>
+        : <ul>{files.map(filename => (
+          <li key={filename}><a href={`${url}/${encodeURIComponent(filename)}`} download>{filename}</a></li>
+        ))}</ul>)}
+    </section>
+  );
+}
+
 export function Details({ deviceId }: { deviceId: string }) {
   const url = `/water-heaters/${encodeURIComponent(deviceId)}`;
   const parseDetailResponse = useCallback((value: unknown) => parseHeaterDetails(value, deviceId), [deviceId]);
@@ -105,6 +158,7 @@ export function Details({ deviceId }: { deviceId: string }) {
           })}
         </dl>
       )}
+      {heater !== null && <CsvLogs deviceId={deviceId} />}
     </main>
   );
 }

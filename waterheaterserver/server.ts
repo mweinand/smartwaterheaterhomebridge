@@ -24,7 +24,7 @@ app.use(async (req, res, next) => {
 })
 
 app.use('/~branecky', IngestRouter(waterHeaterStore, csvWriter));
-app.use('/water-heaters', WaterHeatersRouter(waterHeaterStore));
+app.use('/water-heaters', WaterHeatersRouter(waterHeaterStore, csvWriter));
 app.use('/admin', AdminRouter());
 
 app.listen(8001);

@@ -79,6 +79,17 @@ The server keeps the newest 90 daily CSV files per device by default. Set
 limit. Cleanup runs after each write and only removes older matching daily CSV
 files for that device.
 
+The details page lists downloadable daily CSV logs newest first by UTC date.
+The list is loaded when the page opens. The read-only API provides
+`GET /water-heaters/{deviceId}/logs` (a JSON object with `success` and a
+`data` array of filenames) and
+`GET /water-heaters/{deviceId}/logs/{filename}` (a CSV attachment). Only
+matching daily files for that device are available. Both endpoints require the
+device to have reported since the server started, even though its logs persist
+across restarts. A previously listed file may no longer be available if
+retention removes it. Like the rest of the API, these endpoints have no
+authentication and must remain on a trusted network.
+
 If writing or cleanup fails, the server logs the error and returns HTTP 500
 instead of acknowledging the update. A cleanup error may occur after a row was
 written, so retrying the update can produce a duplicate row.
