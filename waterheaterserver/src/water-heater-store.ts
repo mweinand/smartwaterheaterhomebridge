@@ -32,4 +32,9 @@ export class WaterHeaterStore {
     getAllWaterHeaters() {
         return Object.values(this.WATER_HEATERS);
     }
+
+    restoreWaterHeater(waterHeater: WaterHeater): void {
+        validateDeviceId(waterHeater.deviceId);
+        this.WATER_HEATERS[waterHeater.deviceId] = waterHeater;
+    }
 }

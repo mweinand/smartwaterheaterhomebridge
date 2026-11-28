@@ -60,6 +60,24 @@ export class CsvWriter {
         return directory;
     }
 
+    async listDeviceIds(): Promise<string[]> {
+        try {
+            const entries = await readdir(this.logsDirectory, { withFileTypes: true });
+            return entries.filter(entry => {
+                if (!entry.isDirectory()) return false;
+                try {
+                    validateDeviceId(entry.name);
+                    return true;
+                } catch {
+                    return false;
+                }
+            }).map(entry => entry.name);
+        } catch (error) {
+            if (isMissing(error)) return [];
+            throw error;
+        }
+    }
+
     async listWaterHeaterLogs(deviceId: string): Promise<string[]> {
         return this.withDeviceLock(deviceId, async () => {
             try {

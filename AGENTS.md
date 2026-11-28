@@ -16,8 +16,8 @@ scheduling, and Homebridge integration, are not implemented yet.
     80, though the current Nginx config has no port-80 listener.
   - `waterheaterserver/` is the Node.js/TypeScript Express application,
     listening on port 8001.
-- `waterheaterserver/server.ts` creates the in-memory `WaterHeaterStore`,
-  `CsvWriter`, and Express routers.
+- `waterheaterserver/server.ts` creates the in-memory `WaterHeaterStore` and
+  `CsvWriter`; `src/app.ts` restores state and starts the Express routers.
 - `waterheaterserver/src/routes/ingest.ts` accepts device POSTs at
   `/~branecky/postAll.php`. `waterheater.ts` parses recognized controller
   fields using `mappings.ts`; updates retain previously received fields that
@@ -27,8 +27,9 @@ scheduling, and Homebridge integration, are not implemented yet.
   `GET /water-heaters/:deviceId` returns one device's state.
 - `waterheaterserver/src/csv-writer.ts` appends state snapshots under
   `waterheaterserver/logs/{deviceId}/`, serializes writes per device, and
-  applies daily-file retention. The server's heater list is in memory and is
-  cleared on restart; CSV logs are the persistent history.
+  applies daily-file retention. `src/restore-water-heaters.ts` restores the
+  last valid snapshot from each device's newest daily file before listening.
+  The heater list remains in memory; CSV logs are the persistent history.
 - `waterheaterserver/admin/` is a separate React/Vite frontend. It polls
   `GET /water-heaters`; Vite proxies that API to `localhost:8001` in
   development. `src/routes/admin.ts` serves its built assets at `/admin/`.
@@ -62,8 +63,8 @@ for the React UI.
 
 ## Important behavior and constraints
 
-- Heater state is volatile; do not mistake `lastUpdated` or presence in the
-  list for a live connectivity check.
+- Heater state is reconstructed from logs at startup; do not mistake
+  `lastUpdated` or presence in the list for a live connectivity check.
 - Device IDs come from `DeviceText` and must match ASCII letters, digits,
   underscores, and hyphens. Keep validation in `src/device-id.ts` for all
   filesystem paths derived from a device ID.

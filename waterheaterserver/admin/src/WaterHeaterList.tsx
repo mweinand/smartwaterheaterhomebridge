@@ -29,7 +29,7 @@ export function WaterHeaterList() {
     <main>
       <header>
         <h1>Water heaters</h1>
-        <p>Devices seen by this server since it started. Refreshes 20 seconds after each request.</p>
+        <p>Devices restored from logs or seen by this server. Refreshes 20 seconds after each request.</p>
       </header>
       {error && (
         <p role="alert" className="error">

@@ -9,14 +9,14 @@ connections, not individual HTTP requests.
 ## Admin UI
 
 Open [http://localhost:8001/admin](http://localhost:8001/admin) to view the
-water heaters seen by the server since it started. The table refreshes 20
+water heaters restored from logs or seen by the server. The table refreshes 20
 seconds after each request finishes and retains the last successful data with a
 warning if a refresh fails. Select a device ID to view its stored details; the
 details page refreshes on the same schedule and shows `Unknown` for fields the
 device has not reported. Both pages are read-only. Their in-memory data does
-not establish whether a device is currently connected and is cleared when the
-server restarts. The list API does not provide temperature units; the detail
-page shows them only when reported by the device.
+not establish whether a device is currently connected. The list API does not
+provide temperature units; the detail page shows them only when reported by
+the device.
 
 The admin UI and API do not require authentication. Do not expose port 8001
 to untrusted networks.
@@ -63,6 +63,18 @@ unrecognized fields are excluded. Missing values are empty, and lists are
 JSON-encoded within their CSV field. Device IDs must contain only ASCII letters,
 digits, underscores, and hyphens.
 
+Before accepting requests, the server restores each device from the last valid
+complete snapshot in its newest matching daily CSV file. Restored timestamps
+remain the original UTC snapshot times; empty CSV fields are restored as missing
+because the format cannot distinguish them from empty strings. Updates continue
+to retain previously reported fields. Restoration does not write new snapshots.
+
+A missing logs directory starts with an empty store. If an existing logs root
+cannot be listed, startup fails. Invalid or unreadable device logs are reported
+in the server log and skipped without trying older daily files. Invalid records
+are reported and earlier valid records in the same file are used when possible.
+Devices with no valid snapshot will appear only after a new device update.
+
 Compose bind-mounts `waterheaterserver/logs` into the server container, so logs
 remain on the host when the container is recreated and are ignored by Git.
 Create the directory before starting Compose and ensure it is writable by the
@@ -85,10 +97,9 @@ The list is loaded when the page opens. The read-only API provides
 `data` array of filenames) and
 `GET /water-heaters/{deviceId}/logs/{filename}` (a CSV attachment). Only
 matching daily files for that device are available. Both endpoints require the
-device to have reported since the server started, even though its logs persist
-across restarts. A previously listed file may no longer be available if
-retention removes it. Like the rest of the API, these endpoints have no
-authentication and must remain on a trusted network.
+device to have been restored or reported since startup. A previously listed
+file may no longer be available if retention removes it. Like the rest of the
+API, these endpoints have no authentication and must remain on a trusted network.
 
 If writing or cleanup fails, the server logs the error and returns HTTP 500
 instead of acknowledging the update. A cleanup error may occur after a row was

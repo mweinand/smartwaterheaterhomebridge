@@ -54,6 +54,12 @@ export class WaterHeater {
         this.lastUpdated = new Date();
     }
 
+    static fromStorage(state: ReturnType<WaterHeater['toStorage']>): WaterHeater {
+        const waterHeater = new WaterHeater(state.deviceId);
+        Object.assign(waterHeater, state);
+        return waterHeater;
+    }
+
     async bootstrap (queryParams: Record<string, string>) {
         LOGGER.trace({message: "Bootstrapping water heater", deviceId: this.deviceId});
         // await this.handleUpdateRequest(queryParams);
