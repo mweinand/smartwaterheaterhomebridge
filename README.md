@@ -81,9 +81,10 @@ on a trusted network.
 
 ## Weekly schedules
 
-`waterheaterserver/schedule-config/schedules.json` configures schedules by device ID and IANA
-time zone. The included schedule uses `America/Chicago` for device
-`C47F5101D1C5`: weekdays at 05:00 use 135 F Hybrid, 06:45 use 120 F Efficiency,
+Copy `waterheaterserver/schedule-config/schedules.sample.json` to
+`waterheaterserver/schedule-config/schedules.json` and edit it for your device before
+starting the server. The real configuration is ignored by Git; the sample uses
+`America/Chicago` for `sample-device`: weekdays at 05:00 use 135 F Hybrid, 06:45 use 120 F Efficiency,
 and 19:15 use 125 F Hybrid. There are no weekend transitions, so the Friday
 evening setting remains until Monday morning unless manually overridden.
 

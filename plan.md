@@ -1,8 +1,7 @@
-- Make an API that allows queuing a command for the changing the setpoint or the mode
-- Only support the most recent command for a specific type
-- Respond to update requests with any pending commands, and clear the queue
+
 - Countdown/timing of updates based on update rate
-- Setup a weekly schedule for a water heater - persistent storage
-- auto command / response based on schedule
 - setup thermostate matter homebridge plugin that interacts with API
-- load prior heaters and last info from CSV dirs/files
+- Fix CSV writing to be consistent and not based on order of state fields
+- Make sure schedules do not overwrite vacations - vacation should take precedence
+- Support manual changes on the water heater
+- Do not write real schedule to github for my heater - likely gitignore the file or allow loading by filename

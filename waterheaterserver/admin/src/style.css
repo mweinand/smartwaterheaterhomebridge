@@ -13,11 +13,9 @@ table { width: 100%; border-collapse: collapse; background: white; }
 th, td { padding: 0.85rem 1rem; text-align: left; border-bottom: 1px solid #dce3e8; }
 th { background: #eaf0f4; }
 .error { padding: 0.8rem; color: #7a1a1a; background: #fff0ef; border: 1px solid #e8b3b0; }
-.details { background: white; }
-.details div { display: grid; grid-template-columns: minmax(12rem, 1fr) 2fr; gap: 1rem; padding: 0.85rem 1rem; border-bottom: 1px solid #dce3e8; }
-.details dt { font-weight: 600; }
-.details dd { margin: 0; overflow-wrap: anywhere; }
+.detail-table { margin-bottom: 1.5rem; }
+.detail-table tbody th { width: 35%; background: #f7f9fa; }
+.detail-table td { overflow-wrap: anywhere; }
 .desired-settings { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
 .desired-settings label { display: grid; gap: 0.3rem; }
 .desired-settings input, .desired-settings select, .desired-settings button { font: inherit; padding: 0.4rem; }
-@media (max-width: 35rem) { .details div { grid-template-columns: 1fr; gap: 0.25rem; } }

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './App';
 
@@ -123,11 +123,40 @@ test('links to an encoded device URL and displays details from the per-device AP
   await act(async () => { render(<App />); });
   expect(fetchMock.mock.calls[0][0]).toBe('/water-heaters/one%20two');
   expect(screen.getByRole('link', { name: 'All water heaters' }).getAttribute('href')).toBe('/admin/');
-  expect(screen.getByText('Set point').nextElementSibling?.textContent).toBe('0 F');
-  expect(screen.getByText('Available modes').nextElementSibling?.textContent).toBe('Hybrid, Electric');
-  expect(screen.getByText('Signal strength').nextElementSibling?.textContent).toBe('-42');
-  expect(screen.getByText('Upper temperature').nextElementSibling?.textContent).toBe('Unknown');
-  expect(screen.getByText('Last updated').nextElementSibling?.textContent).toBe(new Date('2026-01-01T00:00:00Z').toLocaleString());
+  expect(screen.getByRole('rowheader', { name: 'Set point' }).nextElementSibling?.textContent).toBe('0 F');
+  expect(screen.getByRole('rowheader', { name: 'Available modes' }).nextElementSibling?.textContent).toBe('Hybrid, Electric');
+  expect(screen.getByRole('rowheader', { name: 'Signal strength' }).nextElementSibling?.textContent).toBe('-42');
+  expect(screen.getByRole('rowheader', { name: 'Upper temperature' }).nextElementSibling?.textContent).toBe('Unknown');
+  expect(screen.getByRole('rowheader', { name: 'Last updated' }).nextElementSibling?.textContent).toBe(new Date('2026-01-01T00:00:00Z').toLocaleString());
+});
+
+test('groups details into metadata, current state, and alerts and failures tables', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  vi.stubGlobal('fetch', withEmptyLogs(vi.fn().mockResolvedValue(response({
+    success: true,
+    data: {
+      deviceId: 'one', lastUpdated: '2026-01-01', availableModes: ['Hybrid'], addressData: 'address',
+      mode: 'Hybrid', setPoint: 120, maxSetPoint: 140, systemInHeating: 'yes',
+      hotWaterVolume: 'full', upperTemperature: 120, lowerTemperature: 110,
+      grid: 'grid', airFilterStatus: 'filter', signalStrength: '-42', unConnectNumber: '0',
+      leakDetected: 'enabled', condensePumpFail: 'no', leak: 'no',
+    },
+  }))));
+  await act(async () => { render(<App />); });
+
+  const metadata = screen.getByRole('table', { name: 'Metadata' });
+  const currentState = screen.getByRole('table', { name: 'Current state' });
+  const alerts = screen.getByRole('table', { name: 'Alerts & failures' });
+  expect(screen.getAllByRole('table')).toHaveLength(3);
+  expect(within(metadata).getByRole('rowheader', { name: 'Available modes' })).toBeTruthy();
+  expect(within(metadata).getByRole('rowheader', { name: 'Address data' })).toBeTruthy();
+  for (const label of ['Mode', 'Set point', 'Maximum set point', 'System in heating', 'Hot water volume',
+    'Upper temperature', 'Lower temperature', 'Grid', 'Air filter status', 'Signal strength', 'Unconnect number']) {
+    expect(within(currentState).getByRole('rowheader', { name: label })).toBeTruthy();
+  }
+  for (const label of ['Leak detected', 'Condensate pump failure', 'Leak']) {
+    expect(within(alerts).getByRole('rowheader', { name: label })).toBeTruthy();
+  }
 });
 
 test('shows upcoming scheduled changes in their configured time zone and reports errors', async () => {
@@ -174,7 +203,7 @@ test('displays every known stored field without inventing temperature units', as
   await act(async () => { render(<App />); });
   for (const [, label, value] of fields) {
     const expected = value === '' || Array.isArray(value) && value.length === 0 ? 'Unknown' : String(value);
-    expect(screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent).toBe(expected);
+    expect(screen.getByRole('rowheader', { name: label }).nextElementSibling?.textContent).toBe(expected);
   }
 });
 
@@ -219,7 +248,7 @@ test('detail page reports an initial 404 and retries', async () => {
   expect(screen.getByRole('alert').textContent).toContain('Water heater not found');
   await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
   expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByText('Device ID').nextElementSibling?.textContent).toBe('one');
+  expect(screen.getByRole('rowheader', { name: 'Device ID' }).nextElementSibling?.textContent).toBe('one');
 });
 
 test('detail request is aborted on navigation and a new device does not show old data', async () => {
@@ -281,7 +310,7 @@ test('reports CSV request errors and timeouts independently of heater details', 
   await act(async () => { render(<App />); });
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
   expect(screen.getByRole('alert').textContent).toContain('Request timed out');
-  expect(screen.getByText('Device ID').nextElementSibling?.textContent).toBe('one');
+  expect(screen.getByRole('rowheader', { name: 'Device ID' }).nextElementSibling?.textContent).toBe('one');
 });
 
 test('requests selected desired settings using reported modes and server limits', async () => {
@@ -317,7 +346,7 @@ test('requests selected desired settings using reported modes and server limits'
   expect(patch?.[0]).toBe('/water-heaters/one');
   expect(JSON.parse(String(patch?.[1].body))).toEqual({ mode: 'Electric', setPoint: 130, updateRate: 30 });
   expect(screen.getByRole('status').textContent).toContain('heater must report');
-  expect(screen.getByText('Set point').nextElementSibling?.textContent).toBe('120 F');
+  expect(screen.getByRole('rowheader', { name: 'Set point' }).nextElementSibling?.textContent).toBe('120 F');
 });
 
 test('allows partial requests without modes and reports server failures', async () => {

@@ -3,7 +3,8 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'no
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { onTestFinished, test } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { beforeEach, onTestFinished, test, vi } from 'vitest';
 import { startServer } from '../dist/src/app.js';
 import { CsvWriter } from '../dist/src/csv-writer.js';
 import { restoreWaterHeaters } from '../dist/src/restore-water-heaters.js';
@@ -24,6 +25,13 @@ async function temporaryDirectory() {
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     return root;
 }
+
+beforeEach(async () => {
+    const root = await temporaryDirectory();
+    vi.stubEnv('SCHEDULE_CONFIG', fileURLToPath(new URL('../schedule-config/schedules.sample.json', import.meta.url)));
+    vi.stubEnv('SCHEDULE_STATE_DIRECTORY', join(root, 'schedule-state'));
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+});
 
 async function snapshot(
     writer: CsvWriter,
