@@ -130,6 +130,23 @@ test('links to an encoded device URL and displays details from the per-device AP
   expect(screen.getByText('Last updated').nextElementSibling?.textContent).toBe(new Date('2026-01-01T00:00:00Z').toLocaleString());
 });
 
+test('shows upcoming scheduled changes in their configured time zone and reports errors', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  vi.stubGlobal('fetch', withEmptyLogs(vi.fn().mockResolvedValue(response({
+    success: true,
+    data: { deviceId: 'one', lastUpdated: '2026-01-01' },
+    schedule: {
+      timeZone: 'America/Chicago', units: 'F', override: true, error: 'Mode unavailable',
+      upcoming: [{ at: '2026-12-07T11:00:00Z', mode: 'Hybrid', setPoint: 135 }],
+    },
+  }))));
+  await act(async () => { render(<App />); });
+  expect(screen.getByText(/Manual override active/)).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('Mode unavailable');
+  expect(screen.getByText(/America\/Chicago/).textContent).toContain('GMT-6');
+  expect(screen.getByText(/America\/Chicago/).textContent).toContain('135 F, Hybrid');
+});
+
 test('displays every known stored field without inventing temperature units', async () => {
   window.history.replaceState(null, '', '/admin/water-heaters/one');
   const fields: [string, string, string | number | string[]][] = [

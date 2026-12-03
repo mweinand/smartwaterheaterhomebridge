@@ -6,6 +6,13 @@ import { DesiredStateControls, type DesiredState, type DesiredStateLimits } from
 type FieldValue = string | number | string[];
 type HeaterDetails = Record<string, FieldValue | undefined> & { deviceId: string; lastUpdated: string; availableModes?: string[] };
 type DetailField = { key: string; label: string; type: 'string' | 'number' | 'array'; temperature?: boolean };
+type Schedule = {
+  timeZone: string;
+  units: 'F';
+  override: boolean;
+  error: string | null;
+  upcoming: { at: string; mode: string; setPoint: number }[];
+};
 
 const detailFields: DetailField[] = [
   { key: 'deviceId', label: 'Device ID', type: 'string' },
@@ -45,7 +52,7 @@ const detailFields: DetailField[] = [
   { key: 'signalStrength', label: 'Signal strength', type: 'string' },
 ];
 
-function parseHeaterDetails(value: unknown, deviceId: string): { heater: HeaterDetails; desiredState: DesiredState; limits: DesiredStateLimits } {
+function parseHeaterDetails(value: unknown, deviceId: string): { heater: HeaterDetails; desiredState: DesiredState; limits: DesiredStateLimits; schedule?: Schedule } {
   if (typeof value !== 'object' || value === null || !('success' in value) || value.success !== true
     || !('data' in value) || typeof value.data !== 'object' || value.data === null || Array.isArray(value.data)) {
     throw new Error('Invalid water heater response');
@@ -76,6 +83,25 @@ function parseHeaterDetails(value: unknown, deviceId: string): { heater: HeaterD
     throw new Error('Invalid water heater response');
   }
   const limits = value.limits as Record<string, unknown>;
+  let schedule: Schedule | undefined;
+  if ('schedule' in value) {
+    const item = value.schedule;
+    if (typeof item !== 'object' || item === null || Array.isArray(item)
+      || !('timeZone' in item) || typeof item.timeZone !== 'string'
+      || !('units' in item) || item.units !== 'F'
+      || !('override' in item) || typeof item.override !== 'boolean'
+      || !('error' in item) || (item.error !== null && typeof item.error !== 'string')
+      || !('upcoming' in item) || !Array.isArray(item.upcoming)
+      || !item.upcoming.every((entry: unknown) => typeof entry === 'object' && entry !== null
+        && 'at' in entry && typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at))
+        && 'mode' in entry && typeof entry.mode === 'string'
+        && 'setPoint' in entry && typeof entry.setPoint === 'number' && Number.isFinite(entry.setPoint))) {
+      throw new Error('Invalid water heater schedule response');
+    }
+    try { new Intl.DateTimeFormat('en-US', { timeZone: item.timeZone }); }
+    catch { throw new Error('Invalid water heater schedule time zone'); }
+    schedule = item as Schedule;
+  }
   function parseRange(range: unknown): { min: number; max: number } {
     if (typeof range !== 'object' || range === null || !('min' in range) || !('max' in range)
       || typeof range.min !== 'number' || !Number.isFinite(range.min)
@@ -88,6 +114,7 @@ function parseHeaterDetails(value: unknown, deviceId: string): { heater: HeaterD
     heater: data as HeaterDetails,
     desiredState: desired as DesiredState,
     limits: { setPoint: parseRange(limits.setPoint), updateRate: parseRange(limits.updateRate) },
+    ...(schedule ? { schedule } : {}),
   };
 }
 
@@ -144,6 +171,27 @@ function CsvLogs({ deviceId }: { deviceId: string }) {
   );
 }
 
+function ScheduleDetails({ schedule }: { schedule: Schedule }) {
+  const dateFormat = new Intl.DateTimeFormat(undefined, {
+    timeZone: schedule.timeZone, dateStyle: 'medium', timeStyle: 'short',
+  });
+  const offsetFormat = new Intl.DateTimeFormat('en-US', {
+    timeZone: schedule.timeZone, timeZoneName: 'shortOffset',
+  });
+  return <>
+    <p>{schedule.override ? 'Manual override active until the next scheduled change.' : 'Schedule active.'}</p>
+    {schedule.error && <p role="alert" className="error">Schedule cannot be applied: {schedule.error}.</p>}
+    <p>Scheduled times are targets; changes are sent when the heater next updates.</p>
+    <ul>{schedule.upcoming.map(change => (
+      <li key={change.at}>
+        {dateFormat.format(new Date(change.at))} {schedule.timeZone} ({offsetFormat
+          .formatToParts(new Date(change.at)).find(part => part.type === 'timeZoneName')?.value}):
+        {' '}{change.setPoint} {schedule.units}, {change.mode}
+      </li>
+    ))}</ul>
+  </>;
+}
+
 export function Details({ deviceId }: { deviceId: string }) {
   const url = `/water-heaters/${encodeURIComponent(deviceId)}`;
   const parseDetailResponse = useCallback((value: unknown) => parseHeaterDetails(value, deviceId), [deviceId]);
@@ -167,6 +215,12 @@ export function Details({ deviceId }: { deviceId: string }) {
         <DesiredStateControls deviceId={deviceId} modes={data.heater.availableModes ?? []}
           units={typeof data.heater.units === 'string' ? data.heater.units : undefined}
           desiredState={data.desiredState} limits={data.limits} />
+      )}
+      {data !== null && (
+        <section>
+          <h2>Schedule</h2>
+          {data.schedule ? <ScheduleDetails schedule={data.schedule} /> : <p>No schedule configured.</p>}
+        </section>
       )}
       {heater !== null && (
         <dl className="details">

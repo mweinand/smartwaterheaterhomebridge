@@ -4,8 +4,9 @@ import { validateDeviceId } from '../device-id.js';
 import { LOGGER } from '../logger.js';
 import { WaterHeaterStore } from '../water-heater-store.js';
 import type { WaterHeaterDesiredState } from '../waterheater.js';
+import type { ScheduleService } from '../schedule-service.js';
 
-const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter) => {
+const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter, schedules?: ScheduleService) => {
     const router = express.Router();
 
     router.get('/', async (req, res) => {
@@ -78,12 +79,17 @@ const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWr
                 res.status(404).json({ success: false, error: 'Water heater not found' });
                 return;
             }
-            res.status(200).json({
-                success: true,
-                data: waterHeater.toStorage(),
-                desiredState: waterHeater.desiredState,
-                limits: waterHeater.getDesiredStateLimits(),
+            const result = await csvWriter.withDeviceLock(waterHeater.deviceId, async () => {
+                const schedule = schedules?.reconcile(waterHeater);
+                return {
+                    success: true,
+                    data: waterHeater.toStorage(),
+                    desiredState: { ...waterHeater.desiredState },
+                    limits: waterHeater.getDesiredStateLimits(),
+                    ...(schedule ? { schedule } : {}),
+                };
             });
+            res.status(200).json(result);
         } catch (error: unknown) {
             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
             res.status(500).json({ success: false, error: errorMessage });
@@ -131,13 +137,26 @@ const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWr
         }
 
         try {
-            waterHeater.setDesiredState(desiredState);
-        } catch (error: unknown) {
-            const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-            res.status(400).json({ success: false, error: errorMessage });
-            return;
+            const result = await csvWriter.withDeviceLock(waterHeater.deviceId, async () => {
+                schedules?.reconcile(waterHeater);
+                try {
+                    waterHeater.validateDesiredState(desiredState);
+                } catch (error) {
+                    return { error: error instanceof Error ? error.message : 'Invalid desired state' };
+                }
+                if (schedules) await schedules.setManual(waterHeater, desiredState);
+                else waterHeater.setDesiredState(desiredState);
+                return { data: { ...waterHeater.desiredState } };
+            });
+            if ('error' in result) {
+                res.status(400).json({ success: false, error: result.error });
+                return;
+            }
+            res.status(200).json({ success: true, data: result.data });
+        } catch (error) {
+            LOGGER.error({ message: 'Failed to persist desired state', err: error });
+            res.status(500).json({ success: false, error: 'Failed to persist desired state' });
         }
-        res.status(200).json({ success: true, data: waterHeater.desiredState });
     });
 
     return router;

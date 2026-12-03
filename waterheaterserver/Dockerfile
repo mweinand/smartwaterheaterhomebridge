@@ -30,7 +30,8 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 # Copy compiled output from build stage
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/admin/dist ./admin/dist
-RUN mkdir -p /app/logs && chown node:node /app/logs
+COPY --chown=node:node schedule-config ./schedule-config
+RUN mkdir -p /app/logs /app/schedule-state && chown node:node /app/logs /app/schedule-state
 
 # Run as non-root user
 USER node

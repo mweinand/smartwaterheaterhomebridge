@@ -3,8 +3,9 @@ import { WaterHeaterStore } from '../water-heater-store.js';
 import { CsvWriteError, CsvWriter } from '../csv-writer.js';
 import { LOGGER } from '../logger.js';
 import Router from 'express';
+import type { ScheduleService } from '../schedule-service.js';
 
-const IngestRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter) => {
+const IngestRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter, schedules?: ScheduleService) => {
     const router = Router();
 
     router.post('/postAll.php', async (req, res) => {
@@ -14,6 +15,7 @@ const IngestRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter) 
                 const waterHeater = await waterHeaterStore.getCreateWaterHeater(req.body);
                 await waterHeater.handleUpdateRequest(req.body);
                 await csvWriter.writeWaterHeaterState(waterHeater.toStorage());
+                schedules?.reconcile(waterHeater);
                 return waterHeater.toIngestResponse();
             });
             LOGGER.debug({ message: "Ingest Response", response });

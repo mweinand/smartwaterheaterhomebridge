@@ -22,3 +22,5 @@ services:
       CSV_LOG_RETENTION: ${CSV_LOG_RETENTION:-90}
     volumes:
       - ./waterheaterserver/logs:/app/logs
+      - ./waterheaterserver/schedule-config:/app/schedule-config:ro
+      - ./waterheaterserver/schedule-state:/app/schedule-state

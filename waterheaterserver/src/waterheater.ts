@@ -168,7 +168,7 @@ export class WaterHeater {
         };
     }
 
-    setDesiredState (desiredState: Partial<WaterHeaterState>) {
+    validateDesiredState (desiredState: WaterHeaterDesiredState) {
         // check that the desired mode is available
         if (desiredState.mode !== undefined && !this.state.availableModes?.includes(desiredState.mode)) {
             throw new Error(`Desired mode ${desiredState.mode} is not available`);
@@ -190,6 +190,10 @@ export class WaterHeater {
             }
         }
 
+    }
+
+    setDesiredState (desiredState: WaterHeaterDesiredState) {
+        this.validateDesiredState(desiredState);
         this.desiredState = {
             ...this.desiredState,
             ...desiredState

@@ -8,9 +8,15 @@ import { AdminRouter } from './routes/admin.js';
 import { IngestRouter } from './routes/ingest.js';
 import { WaterHeatersRouter } from './routes/water-heaters.js';
 import { WaterHeaterStore } from './water-heater-store.js';
+import { ScheduleService } from './schedule-service.js';
 
 export async function startServer(store: WaterHeaterStore, csvWriter: CsvWriter, port = 8001): Promise<Server> {
     await restoreWaterHeaters(store, csvWriter);
+    const schedules = await ScheduleService.create(
+        process.env.SCHEDULE_CONFIG ?? 'schedule-config/schedules.json',
+        process.env.SCHEDULE_STATE_DIRECTORY ?? 'schedule-state',
+    );
+    for (const heater of store.getAllWaterHeaters()) schedules.reconcile(heater);
 
     const app = express();
     app.disable('x-powered-by');
@@ -20,8 +26,8 @@ export async function startServer(store: WaterHeaterStore, csvWriter: CsvWriter,
         LOGGER.debug({ message: 'Got Request', body: req.body, path: req.path, method: req.method });
         return next();
     });
-    app.use('/~branecky', IngestRouter(store, csvWriter));
-    app.use('/water-heaters', WaterHeatersRouter(store, csvWriter));
+    app.use('/~branecky', IngestRouter(store, csvWriter, schedules));
+    app.use('/water-heaters', WaterHeatersRouter(store, csvWriter, schedules));
     app.use('/admin', AdminRouter());
 
     return new Promise((resolve, reject) => {

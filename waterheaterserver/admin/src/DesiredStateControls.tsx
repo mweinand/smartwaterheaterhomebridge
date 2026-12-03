@@ -96,7 +96,7 @@ export function DesiredStateControls({ deviceId, modes, units, desiredState, lim
   return (
     <section>
       <h2>Desired settings</h2>
-      <p>Changes are sent when the heater next updates; reported values below do not change until the heater applies them. Desired settings are lost when the server restarts. Numeric settings use whole numbers.</p>
+      <p>Changes are sent when the heater next updates; reported values below do not change until the heater applies them. Scheduled-device mode and set point overrides survive restarts until the next transition; other desired settings are lost on restart. Numeric settings use whole numbers.</p>
       <p>Last requested (as of the last refresh): mode {desiredState.mode ?? 'not set'}, set point {desiredState.setPoint ?? 'not set'}, update rate {desiredState.updateRate ?? 'not set'}.</p>
       <form className="desired-settings" onSubmit={submit}>
         <label>

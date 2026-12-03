@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "devices": {
+    "sample-device": {
+      "timeZone": "America/Chicago",
+      "units": "F",
+      "entries": [
+        { "days": [1, 2, 3, 4, 5], "time": "05:00", "mode": "Hybrid", "setPoint": 135 },
+        { "days": [1, 2, 3, 4, 5], "time": "06:45", "mode": "Efficiency", "setPoint": 120 },
+        { "days": [1, 2, 3, 4, 5], "time": "19:15", "mode": "Hybrid", "setPoint": 125 }
+      ]
+    }
+  }
+}

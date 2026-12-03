@@ -72,9 +72,55 @@ the reported maximum (or 140 if none was reported), and the update rate must
 be between 30 and 600. Invalid requests return HTTP 400; an unknown device
 returns HTTP 404. Changes are sent in subsequent device update responses until
 the device reports them applied; they do not immediately change the reported
-state. Desired state is held in memory and is lost when the server restarts.
+state. For devices without a schedule, desired state is held in memory and is lost
+when the server restarts. For scheduled devices, manual mode and setpoint
+overrides persist until the next scheduled transition; update rate remains
+in memory only.
 This unauthenticated API can change heater settings and must only be accessible
 on a trusted network.
+
+## Weekly schedules
+
+`waterheaterserver/schedule-config/schedules.json` configures schedules by device ID and IANA
+time zone. The included schedule uses `America/Chicago` for device
+`C47F5101D1C5`: weekdays at 05:00 use 135 F Hybrid, 06:45 use 120 F Efficiency,
+and 19:15 use 125 F Hybrid. There are no weekend transitions, so the Friday
+evening setting remains until Monday morning unless manually overridden.
+
+Each device has `timeZone`, `units` (`F`), and `entries`; each entry has
+`days` (1 = Monday through 7 = Sunday), a 24-hour `HH:MM` `time`, `mode`, and
+whole-number `setPoint`. Edit the file and restart the server to apply changes.
+Invalid configuration prevents startup. A missing spring-forward time is
+skipped; a repeated fall-back time runs only at its first occurrence.
+
+Manual mode or setpoint requests override only the requested fields until the
+next scheduled transition, which replaces both. A request changing only the
+update rate does not extend an override. The saved override survives restart;
+on restart or after downtime, the server uses the latest scheduled transition
+instead of replaying missed transitions. Editing a schedule recalculates the
+override's expiration from its last manual request using the new schedule.
+Removing a device from the file disables its schedule.
+
+Schedule changes are sent on the next device update and retried until reported
+applied. The server requires the device to report Fahrenheit units, the desired
+mode as available, and a compatible reported maximum setpoint before sending
+a scheduled pair. Otherwise it sends neither scheduled field and reports the error in the
+details page and server log. The details API includes `schedule` with the time
+zone, override status, any error, and upcoming transitions as UTC instants;
+the admin page displays them in the schedule's local time zone. These are
+planned times, not evidence that the device is online or has applied a change.
+
+**Safety:** Water at 135 F can cause scalding. Use appropriate temperature
+controls and follow local safety guidance.
+
+Override records live separately from CSV logs in `waterheaterserver/schedule-state`.
+Create this directory before starting Compose and make it writable by the
+container's non-root user (UID 1000), as with the logs directory. Compose mounts
+the schedule configuration directory read-only and the override directory writable. Outside
+Compose, the defaults are `schedule-config/schedules.json` and `schedule-state` relative to the
+server's working directory; `SCHEDULE_CONFIG` and `SCHEDULE_STATE_DIRECTORY`
+override these paths. Back up the override directory if overrides must survive
+host replacement.
 
 Run the automated server tests with `npm --prefix waterheaterserver test`.
 Run frontend tests with `npm --prefix waterheaterserver/admin test` and the
@@ -109,9 +155,9 @@ Create the directory before starting Compose and ensure it is writable by the
 container's non-root `node` user (UID 1000):
 
 ```sh
-mkdir -p waterheaterserver/logs
+mkdir -p waterheaterserver/logs waterheaterserver/schedule-state
 # On Linux, if needed:
-sudo chown 1000:1000 waterheaterserver/logs
+sudo chown 1000:1000 waterheaterserver/logs waterheaterserver/schedule-state
 ```
 
 The server keeps the newest 90 daily CSV files per device by default. Set
