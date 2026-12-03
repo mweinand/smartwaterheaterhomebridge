@@ -3,27 +3,41 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'no
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import { startServer } from '../dist/src/app.js';
 import { CsvWriter } from '../dist/src/csv-writer.js';
 import { restoreWaterHeaters } from '../dist/src/restore-water-heaters.js';
 import { WaterHeaterStore } from '../dist/src/water-heater-store.js';
-import { WaterHeater } from '../dist/src/waterheater.js';
+import { WaterHeater, type WaterHeaterState } from '../dist/src/waterheater.js';
+import { closeServer, responseJson, serverPort } from './helpers.js';
 
-async function temporaryDirectory(t) {
+type HeaterSummary = {
+    deviceId: string;
+    status?: string;
+    setPoint?: number;
+    lastUpdated: string;
+};
+type ApiWaterHeaterState = Omit<WaterHeaterState, 'lastUpdated'> & { lastUpdated: string };
+
+async function temporaryDirectory() {
     const root = await mkdtemp(join(tmpdir(), 'water-heater-restore-'));
-    t.after(() => rm(root, { recursive: true, force: true }));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
     return root;
 }
 
-async function snapshot(writer, heater, timestamp, update) {
+async function snapshot(
+    writer: CsvWriter,
+    heater: WaterHeater,
+    timestamp: string,
+    update: Record<string, string>,
+): Promise<void> {
     await heater.handleUpdateRequest(update);
-    heater.lastUpdated = new Date(timestamp);
+    heater.state.lastUpdated = new Date(timestamp);
     await writer.withDeviceLock(heater.deviceId, () => writer.writeWaterHeaterState(heater.toStorage()));
 }
 
-test('restores latest snapshots before serving APIs and preserves state across updates', async t => {
-    const root = await temporaryDirectory(t);
+test('restores latest snapshots before serving APIs and preserves state across updates', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     const heater = new WaterHeater('device-1');
     await snapshot(writer, heater, '2026-01-01T10:00:00.000Z', { Mode: 'Old', SetPoint: '110' });
@@ -40,14 +54,14 @@ test('restores latest snapshots before serving APIs and preserves state across u
 
     const store = new WaterHeaterStore();
     const server = await startServer(store, writer, 0);
-    t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
-    const base = `http://127.0.0.1:${server.address().port}`;
-    const list = await (await fetch(`${base}/water-heaters`)).json();
+    onTestFinished(() => closeServer(server));
+    const base = `http://127.0.0.1:${serverPort(server)}`;
+    const list = await responseJson<HeaterSummary[]>(await fetch(`${base}/water-heaters`));
     assert.deepEqual(list.find(item => item.deviceId === 'device-1'), {
         deviceId: 'device-1', status: 'Electric', setPoint: 125, lastUpdated: '2026-01-02T11:00:00.000Z',
     });
     assert.ok(list.some(item => item.deviceId === '__proto__'));
-    const detail = (await (await fetch(`${base}/water-heaters/device-1`)).json()).data;
+    const detail = (await responseJson<{ data: ApiWaterHeaterState }>(await fetch(`${base}/water-heaters/device-1`))).data;
     assert.equal(detail.upperTemperature, 119);
     assert.equal(detail.updateRate, 0);
     assert.deepEqual(detail.availableModes, ['Hybrid', 'Electric']);
@@ -55,7 +69,7 @@ test('restores latest snapshots before serving APIs and preserves state across u
     assert.equal(detail.units, 'F');
     assert.equal(Object.hasOwn(detail, 'grid'), false);
     assert.equal(await readFile(latest, 'utf8'), before);
-    assert.deepEqual((await (await fetch(`${base}/water-heaters/device-1/logs`)).json()).data,
+    assert.deepEqual((await responseJson<{ data: string[] }>(await fetch(`${base}/water-heaters/device-1/logs`))).data,
         ['device-1-20260102.csv', 'device-1-20260101.csv']);
     assert.equal(await (await fetch(`${base}/water-heaters/device-1/logs/device-1-20260102.csv`)).text(), before);
 
@@ -64,7 +78,7 @@ test('restores latest snapshots before serving APIs and preserves state across u
         body: JSON.stringify({ DeviceText: 'device-1', Mode: 'Hybrid' }),
     });
     assert.equal(result.status, 200);
-    const updated = (await (await fetch(`${base}/water-heaters/device-1`)).json()).data;
+    const updated = (await responseJson<{ data: ApiWaterHeaterState }>(await fetch(`${base}/water-heaters/device-1`))).data;
     assert.equal(updated.mode, 'Hybrid');
     assert.equal(updated.setPoint, 125);
     assert.deepEqual(updated.availableModes, ['Hybrid', 'Electric']);
@@ -72,8 +86,8 @@ test('restores latest snapshots before serving APIs and preserves state across u
     assert.notEqual(updated.lastUpdated, detail.lastUpdated);
 });
 
-test('round-trips every recognized state field through the CSV writer', async t => {
-    const root = await temporaryDirectory(t);
+test('round-trips every recognized state field through the CSV writer', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     const heater = new WaterHeater('full');
     await snapshot(writer, heater, '2026-01-02T10:00:00.000Z', {
@@ -89,31 +103,38 @@ test('round-trips every recognized state field through the CSV writer', async t 
     });
     const store = new WaterHeaterStore();
     await restoreWaterHeaters(store, writer);
-    assert.deepEqual((await store.getWaterHeater('full')).toStorage(), heater.toStorage());
+    const restored = await store.getWaterHeater('full');
+    assert.ok(restored);
+    assert.deepEqual(restored.toStorage(), heater.toStorage());
 });
 
-test('a restarted server restores the state recorded by its predecessor', async t => {
-    const root = await temporaryDirectory(t);
+test('a restarted server restores the state recorded by its predecessor', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     const first = await startServer(new WaterHeaterStore(), writer, 0);
-    const firstBase = `http://127.0.0.1:${first.address().port}`;
+    const firstBase = `http://127.0.0.1:${serverPort(first)}`;
     const result = await fetch(`${firstBase}/~branecky/postAll.php`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ DeviceText: 'restart', Mode: 'Hybrid', SetPoint: '120' }),
     });
     assert.equal(result.status, 200);
-    const before = (await (await fetch(`${firstBase}/water-heaters/restart`)).json()).data;
-    await new Promise((resolve, reject) => first.close(error => error ? reject(error) : resolve()));
+    const before = (await responseJson<{ data: ApiWaterHeaterState }>(
+        await fetch(`${firstBase}/water-heaters/restart`),
+    )).data;
+    await closeServer(first);
 
     const second = await startServer(new WaterHeaterStore(), writer, 0);
-    t.after(() => new Promise((resolve, reject) => second.close(error => error ? reject(error) : resolve())));
-    const base = `http://127.0.0.1:${second.address().port}`;
-    assert.deepEqual((await (await fetch(`${base}/water-heaters/restart`)).json()).data, before);
-    assert.equal((await (await fetch(`${base}/water-heaters`)).json())[0].deviceId, 'restart');
+    onTestFinished(() => closeServer(second));
+    const base = `http://127.0.0.1:${serverPort(second)}`;
+    assert.deepEqual((await responseJson<{ data: ApiWaterHeaterState }>(
+        await fetch(`${base}/water-heaters/restart`),
+    )).data, before);
+    const [restored] = await responseJson<HeaterSummary[]>(await fetch(`${base}/water-heaters`));
+    assert.equal(restored?.deviceId, 'restart');
 });
 
-test('skips invalid devices without falling back and ignores unsafe filesystem entries', async t => {
-    const root = await temporaryDirectory(t);
+test('skips invalid devices without falling back and ignores unsafe filesystem entries', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     const heater = new WaterHeater('broken');
     await snapshot(writer, heater, '2026-01-01T10:00:00.000Z', { Mode: 'Old' });
@@ -129,12 +150,14 @@ test('skips invalid devices without falling back and ignores unsafe filesystem e
     const missing = new WaterHeaterStore();
     await restoreWaterHeaters(missing, new CsvWriter(join(root, 'missing')));
     assert.deepEqual(missing.getAllWaterHeaters(), []);
-    await assert.rejects(startServer(new WaterHeaterStore(), new CsvWriter(join(root, 'not-a-device')), 0),
-        error => error.code === 'ENOTDIR');
+    await assert.rejects(
+        startServer(new WaterHeaterStore(), new CsvWriter(join(root, 'not-a-device')), 0),
+        error => error instanceof Error && 'code' in error && error.code === 'ENOTDIR',
+    );
 });
 
-test('continues restoring other devices when one log cannot be opened', async t => {
-    const root = await temporaryDirectory(t);
+test('continues restoring other devices when one log cannot be opened', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     for (const id of ['unreadable', 'readable']) {
         await snapshot(writer, new WaterHeater(id), '2026-01-01T10:00:00.000Z', { Mode: 'Hybrid' });
@@ -147,11 +170,11 @@ test('continues restoring other devices when one log cannot be opened', async t 
     const store = new WaterHeaterStore();
     await restoreWaterHeaters(store, writer);
     assert.equal(await store.getWaterHeater('unreadable'), undefined);
-    assert.equal((await store.getWaterHeater('readable')).mode, 'Hybrid');
+    assert.equal((await store.getWaterHeater('readable'))?.state.mode, 'Hybrid');
 });
 
-test('uses the last complete valid row and validates values and device identity', async t => {
-    const root = await temporaryDirectory(t);
+test('uses the last complete valid row and validates values and device identity', async () => {
+    const root = await temporaryDirectory();
     await mkdir(join(root, 'device'));
     await writeFile(join(root, 'device', 'device-20260101.csv'), [
         'deviceId,timestamp,setPoint,availableModes,mode,extra',
@@ -164,7 +187,9 @@ test('uses the last complete valid row and validates values and device identity'
     ].join('\n'));
     const store = new WaterHeaterStore();
     await restoreWaterHeaters(store, new CsvWriter(root));
-    const state = (await store.getWaterHeater('device')).toStorage();
+    const heater = await store.getWaterHeater('device');
+    assert.ok(heater);
+    const state = heater.toStorage();
     assert.equal(state.mode, 'Latest');
     assert.equal(state.setPoint, 124);
     assert.deepEqual(state.availableModes, ['Electric']);
@@ -172,15 +197,15 @@ test('uses the last complete valid row and validates values and device identity'
     assert.equal(Object.hasOwn(state, 'extra'), false);
 });
 
-test('does not listen until restoration finishes', async t => {
-    const root = await temporaryDirectory(t);
+test('does not listen until restoration finishes', async () => {
+    const root = await temporaryDirectory();
     const probe = createServer();
-    await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
-    const port = probe.address().port;
-    await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const port = serverPort(probe);
+    await closeServer(probe);
 
-    let release;
-    const gate = new Promise(resolve => { release = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
     const writer = new CsvWriter(root);
     const list = writer.listDeviceIds.bind(writer);
     writer.listDeviceIds = async () => { await gate; return list(); };
@@ -188,6 +213,6 @@ test('does not listen until restoration finishes', async t => {
     await assert.rejects(fetch(`http://127.0.0.1:${port}/water-heaters`));
     release();
     const server = await starting;
-    t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
-    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/water-heaters`)).json(), []);
+    onTestFinished(() => closeServer(server));
+    assert.deepEqual(await responseJson<unknown[]>(await fetch(`http://127.0.0.1:${port}/water-heaters`)), []);
 });

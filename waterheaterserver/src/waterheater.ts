@@ -7,56 +7,75 @@ export const COMMAND_MAPPING = {
     temperature: 'SetPoint',
 }
 
+export type WaterHeaterState = {
+    deviceId: string;
+    moduleAPI?: string | undefined;
+    moduleFirmwareVersion?: string | undefined; 
+    masterFirmwareVersion?: string | undefined; 
+    masterModelId?:  string | undefined;
+    displayFirmwareVersion?:  string | undefined;
+    wifiFirmwareVersion?:  string | undefined;
+    updateRate?: number | undefined;
+    mode?: string | undefined;
+    setPoint?: number | undefined;
+    units?: string | undefined;
+    leakDetected?: string | undefined;
+    maxSetPoint?: number | undefined;
+    grid?: string | undefined;
+    airFilterStatus?: string | undefined;
+    condensePumpFail?: string | undefined;
+    availableModes?: string[];
+    systemInHeating?: string | undefined;
+    hotWaterVolume?: string | undefined;
+    leak?: string | undefined;
+    dryFire?: string | undefined;
+    elementFail?: string | undefined;
+    tankSensorFail?: string | undefined;
+    ecoError?: string | undefined;
+    masterDisplayFail?: string | undefined;
+    systemSensorFail?: string | undefined;
+    compSensorFail?: string | undefined;
+    systemFail?: string | undefined;
+    upperTemperature?: number | undefined;
+    lowerTemperature?: number | undefined;
+    faultCodes?: string | undefined;
+    unConnectNumber?: string | undefined;
+    addressData?: string | undefined;
+    signalStrength?: string | undefined;
+    lastUpdated: Date;
+};
+
+export type WaterHeaterDesiredState = Pick<WaterHeaterState, 'updateRate' | 'mode' | 'setPoint'>;
+
+export type WaterHeaterResponse = {
+    Success: '0';
+    UpdateRate?: string;
+    Mode?: string;
+    SetPoint?: string;
+}
+
 export class WaterHeater {
-    pendingCommands = {};
+    desiredState: WaterHeaterDesiredState = {};
     sensors = {};
 
     readonly deviceId: string;
 
-    moduleAPI?: string;
-    moduleFirmwareVersion?: string; 
-    masterFirmwareVersion?: string; 
-    masterModelId?:  string;
-    displayFirmwareVersion?:  string;
-    wifiFirmwareVersion?:  string;
-    updateRate?: number;
-    mode: string | undefined;
-    setPoint: number | undefined;
-    units?: string;
-    leakDetected?: string;
-    maxSetPoint?: number;
-    grid?: string;
-    airFilterStatus?: string;
-    condensePumpFail?: string;
-    availableModes?: string[];
-    systemInHeating?: string;
-    hotWaterVolume?: string;
-    leak?: string;
-    dryFire?: string;
-    elementFail?: string;
-    tankSensorFail?: string;
-    ecoError?: string;
-    masterDisplayFail?: string;
-    systemSensorFail?: string;
-    compSensorFail?: string;
-    systemFail?: string;
-    upperTemperature?: number;
-    lowerTemperature?: number;
-    faultCodes?: string;
-    unConnectNumber?: string;
-    addressData?: string;
-    signalStrength?: string;
-
-    lastUpdated: Date;
+    state: WaterHeaterState;
 
     constructor (deviceId: string) {
         this.deviceId = deviceId;
-        this.lastUpdated = new Date();
+        this.state = {
+            deviceId: this.deviceId,
+            lastUpdated: new Date(),
+        };
     }
 
-    static fromStorage(state: ReturnType<WaterHeater['toStorage']>): WaterHeater {
+    static fromStorage(state: WaterHeaterState): WaterHeater {
         const waterHeater = new WaterHeater(state.deviceId);
-        Object.assign(waterHeater, state);
+        waterHeater.state = { ...state, lastUpdated: new Date(state.lastUpdated) };
+        if (state.availableModes) {
+            waterHeater.state.availableModes = [...state.availableModes];
+        }
         return waterHeater;
     }
 
@@ -78,8 +97,7 @@ export class WaterHeater {
     //     }
     // }
 
-    async handleUpdateRequest (queryParams: Record<string, string>) {
-        const state = this.toStorage();
+    async handleUpdateRequest (queryParams: Record<string, unknown>) {
         const numericValue = (key: string, value: string): number | undefined => {
             if (value === '') return undefined;
             const number = Number(value);
@@ -87,114 +105,106 @@ export class WaterHeater {
             return number;
         };
 
+        const nextState = { ...this.state, lastUpdated: new Date(this.state.lastUpdated) };
+        if (this.state.availableModes) {
+            nextState.availableModes = [...this.state.availableModes];
+        }
         for (const [key, value] of Object.entries(queryParams)) {
             if (!Object.hasOwn(MAPPING, key) || key === 'Password' || key === 'DeviceText') continue;
             if (typeof value !== 'string') throw new Error(`Invalid value for ${key}`);
             switch (key) {
-                case 'ModuleApi': state.moduleAPI = value; break;
-                case 'ModFwVer': state.moduleFirmwareVersion = value; break;
-                case 'MasterFwVer': state.masterFirmwareVersion = value; break;
-                case 'MasterModelId': state.masterModelId = value; break;
-                case 'DisplayFwVer': state.displayFirmwareVersion = value; break;
-                case 'WifiFwVer': state.wifiFirmwareVersion = value; break;
-                case 'UpdateRate': state.updateRate = numericValue(key, value); break;
-                case 'Mode': state.mode = value; break;
-                case 'SetPoint': state.setPoint = numericValue(key, value); break;
-                case 'Units': state.units = value; break;
-                case 'LeakDetect': state.leakDetected = value; break;
-                case 'MaxSetPoint': state.maxSetPoint = numericValue(key, value); break;
-                case 'Grid': state.grid = value; break;
-                case 'AirFilterStatus': state.airFilterStatus = value; break;
-                case 'CondensePumpFail': state.condensePumpFail = value; break;
-                case 'AvailableModes': state.availableModes = value.split(','); break;
-                case 'SystemInHeating': state.systemInHeating = value; break;
-                case 'HotWaterVol': state.hotWaterVolume = value; break;
-                case 'Leak': state.leak = value; break;
-                case 'DryFire': state.dryFire = value; break;
-                case 'ElementFail': state.elementFail = value; break;
-                case 'TankSensorFail': state.tankSensorFail = value; break;
-                case 'EcoError': state.ecoError = value; break;
-                case 'MasterDispFail': state.masterDisplayFail = value; break;
-                case 'SysSensorFail': state.systemSensorFail = value; break;
-                case 'CompSensorFail': state.compSensorFail = value; break;
-                case 'SystemFail': state.systemFail = value; break;
-                case 'UpperTemp': state.upperTemperature = numericValue(key, value); break;
-                case 'LowerTemp': state.lowerTemperature = numericValue(key, value); break;
-                case 'FaultCodes': state.faultCodes = value; break;
-                case 'UnConnectNumber': state.unConnectNumber = value; break;
-                case 'AddrData': state.addressData = value; break;
-                case 'SignalStrength': state.signalStrength = value; break;
+                case 'ModuleApi': nextState.moduleAPI = value; break;
+                case 'ModFwVer': nextState.moduleFirmwareVersion = value; break;
+                case 'MasterFwVer': nextState.masterFirmwareVersion = value; break;
+                case 'MasterModelId': nextState.masterModelId = value; break;
+                case 'DisplayFwVer': nextState.displayFirmwareVersion = value; break;
+                case 'WifiFwVer': nextState.wifiFirmwareVersion = value; break;
+                case 'UpdateRate': nextState.updateRate = numericValue(key, value); break;
+                case 'Mode': nextState.mode = value; break;
+                case 'SetPoint': nextState.setPoint = numericValue(key, value); break;
+                case 'Units': nextState.units = value; break;
+                case 'LeakDetect': nextState.leakDetected = value; break;
+                case 'MaxSetPoint': nextState.maxSetPoint = numericValue(key, value); break;
+                case 'Grid': nextState.grid = value; break;
+                case 'AirFilterStatus': nextState.airFilterStatus = value; break;
+                case 'CondensePumpFail': nextState.condensePumpFail = value; break;
+                case 'AvailableModes': nextState.availableModes = value.split(','); break;
+                case 'SystemInHeating': nextState.systemInHeating = value; break;
+                case 'HotWaterVol': nextState.hotWaterVolume = value; break;
+                case 'Leak': nextState.leak = value; break;
+                case 'DryFire': nextState.dryFire = value; break;
+                case 'ElementFail': nextState.elementFail = value; break;
+                case 'TankSensorFail': nextState.tankSensorFail = value; break;
+                case 'EcoError': nextState.ecoError = value; break;
+                case 'MasterDispFail': nextState.masterDisplayFail = value; break;
+                case 'SysSensorFail': nextState.systemSensorFail = value; break;
+                case 'CompSensorFail': nextState.compSensorFail = value; break;
+                case 'SystemFail': nextState.systemFail = value; break;
+                case 'UpperTemp': nextState.upperTemperature = numericValue(key, value); break;
+                case 'LowerTemp': nextState.lowerTemperature = numericValue(key, value); break;
+                case 'FaultCodes': nextState.faultCodes = value; break;
+                case 'UnConnectNumber': nextState.unConnectNumber = value; break;
+                case 'AddrData': nextState.addressData = value; break;
+                case 'SignalStrength': nextState.signalStrength = value; break;
             }
         }
-        Object.assign(this, state);
-        this.lastUpdated = new Date();
+
+        nextState.lastUpdated = new Date();
+        this.state = nextState;
     }
 
-    toStorage () {
-        return {
-            lastUpdated: this.lastUpdated,
-            deviceId: this.deviceId,
-            moduleAPI: this.moduleAPI,
-            moduleFirmwareVersion: this.moduleFirmwareVersion,
-            masterFirmwareVersion: this.masterFirmwareVersion,
-            masterModelId: this.masterModelId,
-            displayFirmwareVersion: this.displayFirmwareVersion,
-            wifiFirmwareVersion: this.wifiFirmwareVersion,
-            updateRate: this.updateRate,
-            mode: this.mode,
-            setPoint: this.setPoint,
-            units: this.units,
-            leakDetected: this.leakDetected,
-            maxSetPoint: this.maxSetPoint,
-            grid: this.grid,
-            airFilterStatus: this.airFilterStatus,
-            condensePumpFail: this.condensePumpFail,
-            availableModes: this.availableModes?.slice(),
-            systemInHeating: this.systemInHeating,
-            hotWaterVolume: this.hotWaterVolume,
-            leak: this.leak,
-            dryFire: this.dryFire,
-            elementFail: this.elementFail,
-            tankSensorFail: this.tankSensorFail,
-            ecoError: this.ecoError,
-            masterDisplayFail: this.masterDisplayFail,
-            systemSensorFail: this.systemSensorFail,
-            compSensorFail: this.compSensorFail,
-            systemFail: this.systemFail,
-            upperTemperature: this.upperTemperature,
-            lowerTemperature: this.lowerTemperature,
-            faultCodes: this.faultCodes,
-            unConnectNumber: this.unConnectNumber,
-            addressData: this.addressData,
-            signalStrength: this.signalStrength,
+    toStorage (): WaterHeaterState {
+        const snapshot = { ...this.state, lastUpdated: new Date(this.state.lastUpdated) };
+        if (this.state.availableModes) {
+            snapshot.availableModes = [...this.state.availableModes];
+        }
+        return snapshot;
+    }
+
+    setDesiredState (desiredState: Partial<WaterHeaterState>) {
+        // check that the desired mode is available
+        if (desiredState.mode !== undefined && !this.state.availableModes?.includes(desiredState.mode)) {
+            throw new Error(`Desired mode ${desiredState.mode} is not available`);
+        }
+
+        // check that the desired setPoint is within the allowed range
+        if (desiredState.setPoint !== undefined) {
+            const minSetPoint = 60;
+            const maxSetPoint = this.state.maxSetPoint ?? 140;
+            if (desiredState.setPoint < minSetPoint || desiredState.setPoint > maxSetPoint) {
+                throw new Error(`Desired setPoint ${desiredState.setPoint} is out of range (${minSetPoint}-${maxSetPoint})`);
+            }
+        }
+
+        // check that the desired updateRate is within the allowed range
+        if (desiredState.updateRate !== undefined) {
+            const minUpdateRate = 30;
+            const maxUpdateRate = 600;
+            if (desiredState.updateRate < minUpdateRate || desiredState.updateRate > maxUpdateRate) {
+                throw new Error(`Desired updateRate ${desiredState.updateRate} is out of range (${minUpdateRate}-${maxUpdateRate})`);
+            }
+        }
+
+        this.desiredState = {
+            ...this.desiredState,
+            ...desiredState
         };
     }
 
-
-    // updatePendingCommands (key, value) {
-    //     if (key in COMMAND_MAPPING) {
-    //         if (!this.pendingCommands) {
-    //             this.pendingCommands = {};
-    //         }
-
-    //         switch (key) {
-    //             case 'temperature':
-    //                 this.pendingCommands[COMMAND_MAPPING[key]] = parseInt(value).toFixed(0);
-    //                 break;
-    //             default:
-    //                 this.pendingCommands[COMMAND_MAPPING[key]] = value;
-    //         }
-    //     }
-
-    //     LOGGER.trace({message: "Updated Pending Commands", pendingCommands: this.pendingCommands});
-    // }
-
-    toIngestResponse () {
-        const response = {
+    toIngestResponse (): WaterHeaterResponse {
+        const response: WaterHeaterResponse = {
             Success: "0",
         }
 
-        // delete this.pendingCommands;
+        if (this.desiredState.updateRate !== undefined && this.desiredState.updateRate !== this.state.updateRate) {
+            response.UpdateRate = this.desiredState.updateRate.toFixed(0).toString();
+        }
+        if (this.desiredState.mode !== undefined && this.desiredState.mode !== this.state.mode && this.state.availableModes?.includes(this.desiredState.mode)) {
+            response.Mode = this.desiredState.mode;
+        }
+        if (this.desiredState.setPoint !== undefined && this.desiredState.setPoint !== this.state.setPoint) {
+            response.SetPoint = this.desiredState.setPoint.toFixed(0).toString();
+        }   
 
         return response;
     }
@@ -204,9 +214,9 @@ export class WaterHeater {
             device: {
                 "identifiers":[this.deviceId],
                 "name":`Hot Water Heater ${this.deviceId}`,
-                "model_id": this.masterModelId,
+                "model_id": this.state.masterModelId,
                 "serial_number": this.deviceId,
-                "sw_version": this.masterFirmwareVersion,
+                "sw_version": this.state.masterFirmwareVersion,
             }
         }
     }

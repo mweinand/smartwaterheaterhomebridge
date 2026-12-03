@@ -13,9 +13,9 @@ const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWr
             const waterHeatersResponse = waterHeaters.map(wh => {
                 return {
                     deviceId: wh.deviceId,
-                    status: wh.mode,
-                    setPoint: wh.setPoint,
-                    lastUpdated: wh.lastUpdated
+                    status: wh.state.mode,
+                    setPoint: wh.state.setPoint,
+                    lastUpdated: wh.state.lastUpdated
                 }
             });
             res.status(200).json(waterHeatersResponse);

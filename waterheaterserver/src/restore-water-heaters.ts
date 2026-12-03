@@ -32,7 +32,10 @@ function decodeSnapshot(header: string[], row: string[], deviceId: string): Snap
 
     const state = new WaterHeater(deviceId).toStorage();
     state.lastUpdated = date;
-    for (const key of stringFields) state[key] = values.get(key) || undefined;
+    for (const key of stringFields) {
+        const value = values.get(key);
+        if (value) state[key] = value;
+    }
     for (const key of numberFields) {
         const value = values.get(key);
         if (value) {

@@ -52,6 +52,7 @@ updates an in-memory device; it does not control a water heater.
 Run the automated server tests with `npm --prefix waterheaterserver test`.
 Run frontend tests with `npm --prefix waterheaterserver/admin test` and the
 admin/server integration test with `npm --prefix waterheaterserver run test:admin`.
+Server and admin/server integration tests use Vitest.
 
 ## State logs
 

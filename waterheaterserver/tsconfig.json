@@ -40,5 +40,5 @@
     "moduleDetection": "force",
     "skipLibCheck": true,
   },
-  "exclude": ["admin", "dist", "node_modules"]
+  "exclude": ["admin", "dist", "node_modules", "test"]
 }

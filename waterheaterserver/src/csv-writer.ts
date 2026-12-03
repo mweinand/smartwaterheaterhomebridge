@@ -2,9 +2,17 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { validateDeviceId } from './device-id.js';
-import type { WaterHeater } from './waterheater.js';
+import type { WaterHeaterState } from './waterheater.js';
 
-type WaterHeaterState = ReturnType<WaterHeater['toStorage']>;
+const stateFields = [
+    'deviceId', 'moduleAPI', 'moduleFirmwareVersion', 'masterFirmwareVersion', 'masterModelId',
+    'displayFirmwareVersion', 'wifiFirmwareVersion', 'updateRate', 'mode', 'setPoint', 'units',
+    'leakDetected', 'maxSetPoint', 'grid', 'airFilterStatus', 'condensePumpFail', 'availableModes',
+    'systemInHeating', 'hotWaterVolume', 'leak', 'dryFire', 'elementFail', 'tankSensorFail',
+    'ecoError', 'masterDisplayFail', 'systemSensorFail', 'compSensorFail', 'systemFail',
+    'upperTemperature', 'lowerTemperature', 'faultCodes', 'unConnectNumber', 'addressData',
+    'signalStrength', 'lastUpdated',
+] as const satisfies readonly (keyof WaterHeaterState)[];
 
 export function isDailyCsvFilename(deviceId: string, filename: string): boolean {
     const prefix = `${deviceId}-`;
@@ -125,8 +133,11 @@ export class CsvWriter {
             const text = Array.isArray(value) ? JSON.stringify(value) : String(value ?? '');
             return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
         };
-        const header = ['timestamp', ...Object.keys(state)].map(csvValue).join(',');
-        const row = [state.lastUpdated.toISOString(), ...Object.values(state)].map(csvValue).join(',');
+        const header = ['timestamp', ...stateFields].map(csvValue).join(',');
+        const row = [
+            state.lastUpdated.toISOString(),
+            ...stateFields.map(field => state[field]),
+        ].map(csvValue).join(',');
 
         try {
             await mkdir(directory, { recursive: true });

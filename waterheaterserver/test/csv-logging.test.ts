@@ -2,20 +2,21 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { onTestFinished, test } from 'vitest';
 import express from 'express';
 import { CsvWriteError, CsvWriter } from '../dist/src/csv-writer.js';
 import { IngestRouter } from '../dist/src/routes/ingest.js';
 import { WaterHeaterStore } from '../dist/src/water-heater-store.js';
 import { WaterHeater } from '../dist/src/waterheater.js';
+import { closeServer, listen, serverPort } from './helpers.js';
 
-async function temporaryDirectory(t) {
+async function temporaryDirectory() {
     const directory = await mkdtemp(join(tmpdir(), 'water-heater-test-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
     return directory;
 }
 
-function parseCsv(text) {
+function parseCsv(text: string): string[][] {
     const rows = [];
     let row = [];
     let field = '';
@@ -42,8 +43,11 @@ function parseCsv(text) {
     return rows;
 }
 
-async function records(path) {
+type CsvRecord = Record<string, string | undefined>;
+
+async function records(path: string): Promise<CsvRecord[]> {
     const [header, ...rows] = parseCsv(await readFile(path, 'utf8'));
+    assert.ok(header);
     return rows.map(row => Object.fromEntries(header.map((key, index) => [key, row[index]])));
 }
 
@@ -62,7 +66,7 @@ test('captures all recognized state, retains omitted values, and excludes creden
         UnConnectNumber: '10', AddrData: '05FD|00D9', SignalStrength: '-59',
         Unknown: 'not logged',
     });
-    heater.lastUpdated = new Date('2026-01-01T12:00:00Z');
+    heater.state.lastUpdated = new Date('2026-01-01T12:00:00Z');
     const first = heater.toStorage();
     assert.deepEqual(first, {
         lastUpdated: new Date('2026-01-01T12:00:00Z'),
@@ -85,34 +89,38 @@ test('captures all recognized state, retains omitted values, and excludes creden
     assert.equal(heater.toStorage().mode, 'Electric');
 });
 
-test('writes escaped snapshots with one header and rotates at UTC midnight', async t => {
-    const root = await temporaryDirectory(t);
+test('writes escaped snapshots with one header and rotates at UTC midnight', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     const heater = new WaterHeater('device_1');
     await heater.handleUpdateRequest({
         Mode: 'line 1,\n"line 2"', AvailableModes: 'Hybrid,Electric', Password: 'test-secret',
     });
     await writer.withDeviceLock(heater.deviceId, async () => {
-        heater.lastUpdated = new Date('2026-01-02T00:30:00+01:00');
+        heater.state.lastUpdated = new Date('2026-01-02T00:30:00+01:00');
         await writer.writeWaterHeaterState(heater.toStorage());
-        heater.lastUpdated = new Date('2026-01-01T23:59:59Z');
+        heater.state.lastUpdated = new Date('2026-01-01T23:59:59Z');
         await writer.writeWaterHeaterState(heater.toStorage());
-        heater.lastUpdated = new Date('2026-01-02T00:00:00Z');
+        heater.state.lastUpdated = new Date('2026-01-02T00:00:00Z');
         await writer.writeWaterHeaterState(heater.toStorage());
     });
     const first = await records(join(root, 'device_1', 'device_1-20260101.csv'));
     const next = await records(join(root, 'device_1', 'device_1-20260102.csv'));
+    const firstRow = first[0];
+    assert.ok(firstRow);
     assert.equal(first.length, 2);
     assert.equal(next.length, 1);
-    assert.equal(first[0].timestamp, '2026-01-01T23:30:00.000Z');
-    assert.equal(first[0].mode, 'line 1,\n"line 2"');
-    assert.deepEqual(JSON.parse(first[0].availableModes), ['Hybrid', 'Electric']);
-    assert.equal(Object.hasOwn(first[0], 'password'), false);
+    assert.equal(firstRow.timestamp, '2026-01-01T23:30:00.000Z');
+    assert.equal(firstRow.mode, 'line 1,\n"line 2"');
+    const availableModes = firstRow.availableModes;
+    assert.ok(availableModes);
+    assert.deepEqual(JSON.parse(availableModes), ['Hybrid', 'Electric']);
+    assert.equal(Object.hasOwn(firstRow, 'password'), false);
     assert.equal((await readFile(join(root, 'device_1', 'device_1-20260101.csv'), 'utf8')).includes('test-secret'), false);
 });
 
-test('retains the newest matching files per device and validates the limit', async t => {
-    const root = await temporaryDirectory(t);
+test('retains the newest matching files per device and validates the limit', async () => {
+    const root = await temporaryDirectory();
     for (const limit of ['0', '-1', '1.5', '', '9007199254740992']) {
         assert.throws(() => new CsvWriter(root, limit), /positive integer/);
     }
@@ -133,11 +141,11 @@ test('retains the newest matching files per device and validates the limit', asy
     assert.equal(await readFile(join(root, 'device-2', 'device-2-20200101.csv'), 'utf8'), 'keep');
 });
 
-test('default retention keeps exactly 90 daily files', async t => {
-    const root = await temporaryDirectory(t);
+test('default retention keeps exactly 90 daily files', async () => {
+    const root = await temporaryDirectory();
     const previous = process.env.CSV_LOG_RETENTION;
     delete process.env.CSV_LOG_RETENTION;
-    let writer;
+    let writer: CsvWriter;
     try {
         writer = new CsvWriter(root);
     } finally {
@@ -146,11 +154,11 @@ test('default retention keeps exactly 90 daily files', async t => {
     const heater = new WaterHeater('default-device');
     const directory = join(root, heater.deviceId);
     await mkdir(directory);
-    const day = index => new Date(Date.UTC(2026, 0, 1 + index));
-    const filename = index => `default-device-${day(index).toISOString().slice(0, 10).replaceAll('-', '')}.csv`;
+    const day = (index: number) => new Date(Date.UTC(2026, 0, 1 + index));
+    const filename = (index: number) => `default-device-${day(index).toISOString().slice(0, 10).replaceAll('-', '')}.csv`;
     await Promise.all(Array.from({ length: 90 }, (_, index) =>
         writeFile(join(directory, filename(index)), 'existing\n')));
-    heater.lastUpdated = day(90);
+    heater.state.lastUpdated = day(90);
     await writer.withDeviceLock(heater.deviceId, () => writer.writeWaterHeaterState(heater.toStorage()));
     const files = await readdir(directory);
     assert.equal(files.length, 90);
@@ -158,8 +166,8 @@ test('default retention keeps exactly 90 daily files', async t => {
     assert.equal(files.includes(filename(90)), true);
 });
 
-test('serializes concurrent device updates and rejects unsafe identifiers', async t => {
-    const root = await temporaryDirectory(t);
+test('serializes concurrent device updates and rejects unsafe identifiers', async () => {
+    const root = await temporaryDirectory();
     const writer = new CsvWriter(root);
     const store = new WaterHeaterStore();
     for (const id of ['', '../escape', 'a/b', '.', 10, undefined]) {
@@ -169,7 +177,7 @@ test('serializes concurrent device updates and rejects unsafe identifiers', asyn
         writer.withDeviceLock('__proto__', async () => {
             const heater = await store.getCreateWaterHeater({ DeviceText: '__proto__' });
             await heater.handleUpdateRequest({ Mode: `mode-${index}`, SetPoint: String(index) });
-            heater.lastUpdated = new Date('2026-01-01T12:00:00Z');
+            heater.state.lastUpdated = new Date('2026-01-01T12:00:00Z');
             await writer.writeWaterHeaterState(heater.toStorage());
         })));
     const rows = await records(join(root, '__proto__', '__proto__-20260101.csv'));
@@ -178,20 +186,18 @@ test('serializes concurrent device updates and rejects unsafe identifiers', asyn
         Array.from({ length: 30 }, (_, index) => [`mode-${index}`, String(index)]));
 });
 
-test('ingest acknowledges writes and reports invalid IDs and storage failures', async t => {
-    const root = await temporaryDirectory(t);
+test('ingest acknowledges writes and reports invalid IDs and storage failures', async () => {
+    const root = await temporaryDirectory();
     const app = express();
     app.use(express.json());
     app.use('/ok', IngestRouter(new WaterHeaterStore(), new CsvWriter(root)));
     const file = join(root, 'not-a-directory');
     await writeFile(file, 'x');
     app.use('/fail', IngestRouter(new WaterHeaterStore(), new CsvWriter(file)));
-    const server = await new Promise(resolve => {
-        const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
-    });
-    t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
-    const url = `http://127.0.0.1:${server.address().port}`;
-    const post = (path, body) => fetch(`${url}${path}/postAll.php`, {
+    const server = await listen(app);
+    onTestFinished(() => closeServer(server));
+    const url = `http://127.0.0.1:${serverPort(server)}`;
+    const post = (path: string, body: Record<string, string>) => fetch(`${url}${path}/postAll.php`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     const success = await post('/ok', { DeviceText: 'sample', Mode: 'Hybrid' });
@@ -203,7 +209,8 @@ test('ingest acknowledges writes and reports invalid IDs and storage failures', 
     const files = await readdir(join(root, 'sample'));
     const rows = (await Promise.all(files.map(name => records(join(root, 'sample', name))))).flat();
     assert.equal(rows.length, 9);
-    for (const row of rows.filter(row => row.mode.startsWith('mode-'))) {
+    for (const row of rows.filter(row => typeof row.mode === 'string' && row.mode.startsWith('mode-'))) {
+        assert.ok(row.mode);
         assert.equal(row.mode, `mode-${row.setPoint}`);
     }
     assert.equal((await post('/ok', { DeviceText: '../unsafe' })).status, 400);

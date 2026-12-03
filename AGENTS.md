@@ -56,10 +56,10 @@ docker compose up --build -d
 ```
 
 The server's `prestart` builds both server and admin assets. `test` builds the
-TypeScript server before running Node's built-in test runner against
-`waterheaterserver/test/*.test.js`. `test:admin` builds both applications and
-runs the admin/server integration test; the admin package's `test` runs Vitest
-for the React UI.
+TypeScript server, type-checks the TypeScript tests, and runs Vitest against
+`waterheaterserver/test/*.test.ts`. `test:admin` builds both applications,
+type-checks the tests, and runs the admin/server integration test with Vitest;
+the admin package's `test` runs Vitest for the React UI.
 
 ## Important behavior and constraints
 

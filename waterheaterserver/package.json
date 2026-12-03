@@ -11,12 +11,14 @@
     "build:admin": "npm --prefix admin run build",
     "start": "node dist/server.js",
     "prestart": "npm run build && npm run build:admin",
-    "test": "npm run build && node --test test/*.test.js",
-    "test:admin": "npm run build && npm run build:admin && node --test admin/test/*.test.js"
+    "test": "npm run build && npm run test:types && vitest run test/*.test.ts",
+    "test:admin": "npm run build && npm run build:admin && npm run test:types && vitest run admin/test/*.test.ts",
+    "test:types": "tsc --noEmit -p tsconfig.test.json"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "body-parser": "^2.4.0",
