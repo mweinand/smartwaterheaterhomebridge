@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatDate } from './formatDate';
 import { usePolling } from './usePolling';
+import { DesiredStateControls, type DesiredState, type DesiredStateLimits } from './DesiredStateControls';
 
 type FieldValue = string | number | string[];
-type HeaterDetails = Record<string, FieldValue | undefined> & { deviceId: string; lastUpdated: string };
+type HeaterDetails = Record<string, FieldValue | undefined> & { deviceId: string; lastUpdated: string; availableModes?: string[] };
 type DetailField = { key: string; label: string; type: 'string' | 'number' | 'array'; temperature?: boolean };
 
 const detailFields: DetailField[] = [
@@ -44,7 +45,7 @@ const detailFields: DetailField[] = [
   { key: 'signalStrength', label: 'Signal strength', type: 'string' },
 ];
 
-function parseHeaterDetails(value: unknown, deviceId: string): HeaterDetails {
+function parseHeaterDetails(value: unknown, deviceId: string): { heater: HeaterDetails; desiredState: DesiredState; limits: DesiredStateLimits } {
   if (typeof value !== 'object' || value === null || !('success' in value) || value.success !== true
     || !('data' in value) || typeof value.data !== 'object' || value.data === null || Array.isArray(value.data)) {
     throw new Error('Invalid water heater response');
@@ -63,7 +64,31 @@ function parseHeaterDetails(value: unknown, deviceId: string): HeaterDetails {
         : typeof item === 'string';
     if (!valid) throw new Error('Invalid water heater response');
   }
-  return data as HeaterDetails;
+  if (!('desiredState' in value) || typeof value.desiredState !== 'object' || value.desiredState === null
+    || Array.isArray(value.desiredState) || !('limits' in value) || typeof value.limits !== 'object'
+    || value.limits === null || Array.isArray(value.limits)) {
+    throw new Error('Invalid water heater response');
+  }
+  const desired = value.desiredState as Record<string, unknown>;
+  if ((desired.mode !== undefined && typeof desired.mode !== 'string')
+    || (desired.setPoint !== undefined && (typeof desired.setPoint !== 'number' || !Number.isFinite(desired.setPoint)))
+    || (desired.updateRate !== undefined && (typeof desired.updateRate !== 'number' || !Number.isFinite(desired.updateRate)))) {
+    throw new Error('Invalid water heater response');
+  }
+  const limits = value.limits as Record<string, unknown>;
+  function parseRange(range: unknown): { min: number; max: number } {
+    if (typeof range !== 'object' || range === null || !('min' in range) || !('max' in range)
+      || typeof range.min !== 'number' || !Number.isFinite(range.min)
+      || typeof range.max !== 'number' || !Number.isFinite(range.max)) {
+      throw new Error('Invalid water heater response');
+    }
+    return { min: range.min, max: range.max };
+  }
+  return {
+    heater: data as HeaterDetails,
+    desiredState: desired as DesiredState,
+    limits: { setPoint: parseRange(limits.setPoint), updateRate: parseRange(limits.updateRate) },
+  };
 }
 
 function CsvLogs({ deviceId }: { deviceId: string }) {
@@ -122,7 +147,8 @@ function CsvLogs({ deviceId }: { deviceId: string }) {
 export function Details({ deviceId }: { deviceId: string }) {
   const url = `/water-heaters/${encodeURIComponent(deviceId)}`;
   const parseDetailResponse = useCallback((value: unknown) => parseHeaterDetails(value, deviceId), [deviceId]);
-  const { data: heater, error } = usePolling(url, parseDetailResponse, 'Water heater not found');
+  const { data, error } = usePolling(url, parseDetailResponse, 'Water heater not found');
+  const heater = data?.heater ?? null;
 
   return (
     <main>
@@ -137,6 +163,11 @@ export function Details({ deviceId }: { deviceId: string }) {
         </p>
       )}
       {heater === null && !error && <p role="status">Loading water heater...</p>}
+      {data !== null && (
+        <DesiredStateControls deviceId={deviceId} modes={data.heater.availableModes ?? []}
+          units={typeof data.heater.units === 'string' ? data.heater.units : undefined}
+          desiredState={data.desiredState} limits={data.limits} />
+      )}
       {heater !== null && (
         <dl className="details">
           {detailFields.map(field => {

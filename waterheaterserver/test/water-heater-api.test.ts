@@ -8,7 +8,13 @@ import { CsvWriter } from '../dist/src/csv-writer.js';
 import { IngestRouter } from '../dist/src/routes/ingest.js';
 import { WaterHeatersRouter } from '../dist/src/routes/water-heaters.js';
 import { WaterHeaterStore } from '../dist/src/water-heater-store.js';
-import { closeServer, listen, serverPort } from './helpers.js';
+import { closeServer, listen, responseJson, serverPort } from './helpers.js';
+
+type HeaterDetails = {
+    data: { mode?: string };
+    desiredState: unknown;
+    limits: unknown;
+};
 
 test('PATCH validates and queues desired state for subsequent device updates', async () => {
     const root = await mkdtemp(join(tmpdir(), 'water-heater-api-'));
@@ -33,6 +39,10 @@ test('PATCH validates and queues desired state for subsequent device updates', a
         body: JSON.stringify(body),
     });
 
+    let details = await responseJson<HeaterDetails>(await fetch(`${base}/water-heaters/device-1`));
+    assert.deepEqual(details.desiredState, {});
+    assert.deepEqual(details.limits, { setPoint: { min: 60, max: 130 }, updateRate: { min: 30, max: 600 } });
+
     let response = await patch('device-1', { mode: 'Electric', setPoint: 125 });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { success: true, data: { mode: 'Electric', setPoint: 125 } });
@@ -45,6 +55,9 @@ test('PATCH validates and queues desired state for subsequent device updates', a
     assert.equal(heater.state.setPoint, 120);
 
     const expected = { mode: 'Electric', setPoint: 125, updateRate: 60 };
+    details = await responseJson<HeaterDetails>(await fetch(`${base}/water-heaters/device-1`));
+    assert.deepEqual(details.desiredState, expected);
+    assert.equal(details.data.mode, 'Hybrid');
     for (const [body, error] of [
         [{ mode: 'Vacation', setPoint: 100 }, 'Desired mode Vacation is not available'],
         [{ setPoint: 131 }, 'Desired setPoint 131 is out of range (60-130)'],
@@ -67,8 +80,23 @@ test('PATCH validates and queues desired state for subsequent device updates', a
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ DeviceText: 'device-1' }),
     });
+
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
         Success: '0', Mode: 'Electric', SetPoint: '125', UpdateRate: '60',
     });
+
+});
+
+test('GET exposes default desired-state limits when no maximum was reported', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'water-heater-api-'));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const store = new WaterHeaterStore();
+    await store.getCreateWaterHeater({ DeviceText: 'device-2' });
+    const app = express();
+    app.use('/water-heaters', WaterHeatersRouter(store, new CsvWriter(root)));
+    const server = await listen(app);
+    onTestFinished(() => closeServer(server));
+    const details = await responseJson<HeaterDetails>(await fetch(`http://127.0.0.1:${serverPort(server)}/water-heaters/device-2`));
+    assert.deepEqual(details.limits, { setPoint: { min: 60, max: 140 }, updateRate: { min: 30, max: 600 } });
 });

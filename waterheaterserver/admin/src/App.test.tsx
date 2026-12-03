@@ -1,9 +1,18 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from './App';
 
-const response = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+const response = (data: unknown, status = 200) => {
+  if (typeof data === 'object' && data !== null && 'data' in data
+    && typeof data.data === 'object' && data.data !== null && 'deviceId' in data.data) {
+    data = {
+      desiredState: {},
+      limits: { setPoint: { min: 60, max: 140 }, updateRate: { min: 30, max: 600 } },
+      ...data,
+    };
+  }
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+};
 
 function withEmptyLogs(fetchDetails: (url: string, options: RequestInit) => Promise<Response>) {
   return (url: string, options: RequestInit) => url.endsWith('/logs')
@@ -148,7 +157,7 @@ test('displays every known stored field without inventing temperature units', as
   await act(async () => { render(<App />); });
   for (const [, label, value] of fields) {
     const expected = value === '' || Array.isArray(value) && value.length === 0 ? 'Unknown' : String(value);
-    expect(screen.getByText(label).nextElementSibling?.textContent).toBe(expected);
+    expect(screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent).toBe(expected);
   }
 });
 
@@ -256,6 +265,81 @@ test('reports CSV request errors and timeouts independently of heater details', 
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
   expect(screen.getByRole('alert').textContent).toContain('Request timed out');
   expect(screen.getByText('Device ID').nextElementSibling?.textContent).toBe('one');
+});
+
+test('requests selected desired settings using reported modes and server limits', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  const detail = {
+    success: true,
+    data: { deviceId: 'one', lastUpdated: '2026-01-01', mode: 'Hybrid', setPoint: 120, units: 'F', availableModes: ['Hybrid', 'Electric'] },
+    desiredState: { setPoint: 125 },
+    limits: { setPoint: { min: 60, max: 130 }, updateRate: { min: 30, max: 600 } },
+  };
+  const fetchMock = vi.fn((url: string, options: RequestInit) => {
+    if (url.endsWith('/logs')) return Promise.resolve(response({ success: true, data: [] }));
+    if (options.method === 'PATCH') return Promise.resolve(response({ success: true, data: { mode: 'Electric', setPoint: 130, updateRate: 30 } }));
+    return Promise.resolve(response(detail));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { render(<App />); });
+  expect(screen.getByText(/Last requested.*set point 125/)).toBeTruthy();
+  const mode = screen.getByLabelText('Mode') as HTMLSelectElement;
+  const setPoint = screen.getByLabelText('Set point (F) (60-130)') as HTMLInputElement;
+  const rate = screen.getByLabelText('Update rate (30-600)') as HTMLInputElement;
+  expect([...mode.options].map(option => option.value)).toEqual(['', 'Hybrid', 'Electric']);
+  expect(setPoint.max).toBe('130');
+  expect(rate.min).toBe('30');
+  fireEvent.change(mode, { target: { value: 'Electric' } });
+  fireEvent.change(setPoint, { target: { value: '130' } });
+  fireEvent.change(rate, { target: { value: '30' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(mode.value).toBe('Electric');
+  expect(setPoint.value).toBe('130');
+  await act(async () => { fireEvent.submit(screen.getByRole('button', { name: 'Request settings' }).closest('form')!); });
+  const patch = fetchMock.mock.calls.find(([, options]) => options.method === 'PATCH');
+  expect(patch?.[0]).toBe('/water-heaters/one');
+  expect(JSON.parse(String(patch?.[1].body))).toEqual({ mode: 'Electric', setPoint: 130, updateRate: 30 });
+  expect(screen.getByRole('status').textContent).toContain('heater must report');
+  expect(screen.getByText('Set point').nextElementSibling?.textContent).toBe('120 F');
+});
+
+test('allows partial requests without modes and reports server failures', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  const fetchMock = vi.fn((url: string, options: RequestInit) => {
+    if (url.endsWith('/logs')) return Promise.resolve(response({ success: true, data: [] }));
+    if (options.method === 'PATCH') return Promise.resolve(response({ success: false, error: 'Desired setPoint is out of range' }, 400));
+    return Promise.resolve(response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { render(<App />); });
+  expect((screen.getByLabelText('Mode') as HTMLSelectElement).disabled).toBe(true);
+  const setPoint = screen.getByLabelText('Set point (60-140)') as HTMLInputElement;
+  fireEvent.change(setPoint, { target: { value: '140' } });
+  await act(async () => { fireEvent.submit(screen.getByRole('button', { name: 'Request settings' }).closest('form')!); });
+  expect(screen.getByRole('alert').textContent).toContain('Desired setPoint is out of range');
+  expect(setPoint.value).toBe('140');
+  const patch = fetchMock.mock.calls.find(([, options]) => options.method === 'PATCH');
+  expect(JSON.parse(String(patch?.[1].body))).toEqual({ setPoint: 140 });
+});
+
+test('rejects empty or invalid settings before sending a request', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  const fetchMock = vi.fn((url: string) => Promise.resolve(url.endsWith('/logs')
+    ? response({ success: true, data: [] })
+    : response({ success: true, data: { deviceId: 'one', lastUpdated: '2026-01-01' } })));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { render(<App />); });
+  const form = screen.getByRole('button', { name: 'Request settings' }).closest('form')!;
+  fireEvent.submit(form);
+  expect(screen.getByRole('alert').textContent).toContain('Choose at least one');
+  const rate = screen.getByLabelText('Update rate (30-600)');
+  fireEvent.change(rate, { target: { value: '601' } });
+  fireEvent.submit(form);
+  expect(screen.getByRole('alert').textContent).toContain('between 30 and 600');
+  fireEvent.change(rate, { target: { value: '30.5' } });
+  fireEvent.submit(form);
+  expect(screen.getByRole('alert').textContent).toContain('whole number');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 test('shows loading and empty CSV states and aborts a pending list on unmount', async () => {

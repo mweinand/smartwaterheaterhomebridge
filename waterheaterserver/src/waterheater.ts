@@ -161,6 +161,13 @@ export class WaterHeater {
         return snapshot;
     }
 
+    getDesiredStateLimits () {
+        return {
+            setPoint: { min: 60, max: this.state.maxSetPoint ?? 140 },
+            updateRate: { min: 30, max: 600 },
+        };
+    }
+
     setDesiredState (desiredState: Partial<WaterHeaterState>) {
         // check that the desired mode is available
         if (desiredState.mode !== undefined && !this.state.availableModes?.includes(desiredState.mode)) {
@@ -169,8 +176,7 @@ export class WaterHeater {
 
         // check that the desired setPoint is within the allowed range
         if (desiredState.setPoint !== undefined) {
-            const minSetPoint = 60;
-            const maxSetPoint = this.state.maxSetPoint ?? 140;
+            const { min: minSetPoint, max: maxSetPoint } = this.getDesiredStateLimits().setPoint;
             if (desiredState.setPoint < minSetPoint || desiredState.setPoint > maxSetPoint) {
                 throw new Error(`Desired setPoint ${desiredState.setPoint} is out of range (${minSetPoint}-${maxSetPoint})`);
             }
@@ -178,8 +184,7 @@ export class WaterHeater {
 
         // check that the desired updateRate is within the allowed range
         if (desiredState.updateRate !== undefined) {
-            const minUpdateRate = 30;
-            const maxUpdateRate = 600;
+            const { min: minUpdateRate, max: maxUpdateRate } = this.getDesiredStateLimits().updateRate;
             if (desiredState.updateRate < minUpdateRate || desiredState.updateRate > maxUpdateRate) {
                 throw new Error(`Desired updateRate ${desiredState.updateRate} is out of range (${minUpdateRate}-${maxUpdateRate})`);
             }

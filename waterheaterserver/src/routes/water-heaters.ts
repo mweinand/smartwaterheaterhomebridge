@@ -78,7 +78,12 @@ const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWr
                 res.status(404).json({ success: false, error: 'Water heater not found' });
                 return;
             }
-            res.status(200).json({ success: true, data: waterHeater.toStorage() });
+            res.status(200).json({
+                success: true,
+                data: waterHeater.toStorage(),
+                desiredState: waterHeater.desiredState,
+                limits: waterHeater.getDesiredStateLimits(),
+            });
         } catch (error: unknown) {
             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
             res.status(500).json({ success: false, error: errorMessage });
