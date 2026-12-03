@@ -13,10 +13,14 @@ water heaters restored from logs or seen by the server. The table refreshes 20
 seconds after each request finishes and retains the last successful data with a
 warning if a refresh fails. Select a device ID to view its stored details; the
 details page refreshes on the same schedule and shows `Unknown` for fields the
-device has not reported. Both pages are read-only. Their in-memory data does
-not establish whether a device is currently connected. The list API does not
-provide temperature units; the detail page shows them only when reported by
-the device.
+device has not reported. On the details page, request a mode, set point, and/or
+update rate under Desired settings; fields left unchanged are not submitted.
+Available modes and limits come from the server. Requests are queued until a
+subsequent device update, and the reported values do not change until the
+device applies them. The UI accepts whole numbers for numeric settings because
+controller commands are rounded to whole numbers. In-memory data does not
+establish whether a device is currently connected. The list API does not provide
+temperature units; the detail page shows them only when reported by the device.
 
 The admin UI and API do not require authentication. Do not expose port 8001
 to untrusted networks.
@@ -46,8 +50,31 @@ curl -k -X POST https://energysmartwaterheater.com/ \
   -d '{"DeviceText":"sample-device","Mode":"Electric","SetPoint":"120","Units":"F"}'
 ```
 
-The server currently responds with `{"Success":"0"}`. This sample creates or
-updates an in-memory device; it does not control a water heater.
+The server normally responds with `{"Success":"0"}`. This sample creates or
+updates an in-memory device. If desired changes are pending, the response also
+contains the corresponding controller commands.
+
+## Desired state API
+
+Send `PATCH /water-heaters/{deviceId}` with a JSON object containing any of
+`mode` (string), `setPoint` (number), and `updateRate` (number), for example:
+
+```sh
+curl -X PATCH http://localhost:8001/water-heaters/sample-device \
+  -H 'Content-Type: application/json' \
+  -d '{"setPoint":125,"updateRate":60}'
+```
+
+The response contains the merged desired state in `data`. The per-device GET
+also returns `desiredState` and `limits` alongside the reported state in `data`.
+A mode must be among the device's reported available modes; the set point must be between 60 and
+the reported maximum (or 140 if none was reported), and the update rate must
+be between 30 and 600. Invalid requests return HTTP 400; an unknown device
+returns HTTP 404. Changes are sent in subsequent device update responses until
+the device reports them applied; they do not immediately change the reported
+state. Desired state is held in memory and is lost when the server restarts.
+This unauthenticated API can change heater settings and must only be accessible
+on a trusted network.
 
 Run the automated server tests with `npm --prefix waterheaterserver test`.
 Run frontend tests with `npm --prefix waterheaterserver/admin test` and the
@@ -93,7 +120,7 @@ limit. Cleanup runs after each write and only removes older matching daily CSV
 files for that device.
 
 The details page lists downloadable daily CSV logs newest first by UTC date.
-The list is loaded when the page opens. The read-only API provides
+The list is loaded when the page opens. The API provides
 `GET /water-heaters/{deviceId}/logs` (a JSON object with `success` and a
 `data` array of filenames) and
 `GET /water-heaters/{deviceId}/logs/{filename}` (a CSV attachment). Only

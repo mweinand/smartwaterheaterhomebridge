@@ -207,7 +207,7 @@ export class WaterHeater {
         if (this.desiredState.mode !== undefined && this.desiredState.mode !== this.state.mode && this.state.availableModes?.includes(this.desiredState.mode)) {
             response.Mode = this.desiredState.mode;
         }
-        if (this.desiredState.setPoint !== undefined && this.desiredState.setPoint !== this.state.setPoint) {
+        if (this.desiredState.setPoint !== undefined && this.desiredState.setPoint.toFixed(0).toString() !== this.state.setPoint?.toFixed(0).toString()) {
             response.SetPoint = this.desiredState.setPoint.toFixed(0).toString();
         }   
 

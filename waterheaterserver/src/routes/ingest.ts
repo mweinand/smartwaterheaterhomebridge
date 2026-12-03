@@ -8,7 +8,7 @@ const IngestRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter) 
     const router = Router();
 
     router.post('/postAll.php', async (req, res) => {
-        LOGGER.debug({message: "Got Ingest Request", body: req.body, query: req.query});
+        LOGGER.debug({message: "Got Ingest Request"});
         try {
             const response = await csvWriter.withDeviceLock(req.body?.DeviceText, async () => {
                 const waterHeater = await waterHeaterStore.getCreateWaterHeater(req.body);
@@ -16,6 +16,7 @@ const IngestRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter) 
                 await csvWriter.writeWaterHeaterState(waterHeater.toStorage());
                 return waterHeater.toIngestResponse();
             });
+            LOGGER.debug({ message: "Ingest Response", response });
             res.status(200).json(response);
         } catch (error) {
             if (error instanceof CsvWriteError) {

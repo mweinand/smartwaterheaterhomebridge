@@ -4,9 +4,9 @@
 
 This repository implements a local water-heater telemetry server and read-only
 admin page for a Lowes Iris / EnergySmart water-heater controller. Device
-updates are accepted and recorded; this is not currently a heater-control
-system. The future ideas in [plan.md](plan.md), including queued commands,
-scheduling, and Homebridge integration, are not implemented yet.
+updates are accepted and recorded; desired changes can be queued in memory
+for the controller's next updates. Scheduling and Homebridge integration
+described in [plan.md](plan.md) are not implemented yet.
 
 ## Layout and request flow
 
@@ -23,8 +23,9 @@ scheduling, and Homebridge integration, are not implemented yet.
   fields using `mappings.ts`; updates retain previously received fields that
   are omitted from later requests.
 - `waterheaterserver/src/routes/water-heaters.ts` exposes the in-memory
-  read-only API: `GET /water-heaters` lists devices and
-  `GET /water-heaters/:deviceId` returns one device's state.
+  API: `GET /water-heaters` lists devices,
+  `GET /water-heaters/:deviceId` returns one device's state, and
+  `PATCH /water-heaters/:deviceId` queues desired state changes.
 - `waterheaterserver/src/csv-writer.ts` appends state snapshots under
   `waterheaterserver/logs/{deviceId}/`, serializes writes per device, and
   applies daily-file retention. `src/restore-water-heaters.ts` restores the
