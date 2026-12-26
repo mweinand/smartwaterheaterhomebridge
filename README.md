@@ -9,12 +9,13 @@ connections, not individual HTTP requests.
 ## Admin UI
 
 Open [http://localhost:8001/admin](http://localhost:8001/admin) to view the
-water heaters restored from logs or seen by the server. The table refreshes 20
-seconds after each request finishes and retains the last successful data with a
-warning if a refresh fails. Select a device ID to view its stored details; the
-details page refreshes on the same schedule and shows `Unknown` for fields the
-device has not reported. On the details page, request a mode, set point, and/or
-update rate under Desired settings; fields left unchanged are not submitted.
+water heaters restored from logs or seen by the server. New device reports are
+pushed to open admin pages over WebSocket. The UI also fetches periodically to
+reconcile missed updates and retains the last successful data with a warning if
+a refresh fails. Select a device ID to view its stored details; the details page
+shows `Unknown` for fields the device has not reported. On the details page,
+request a mode, set point, and/or update rate under Desired settings; fields left
+unchanged are not submitted.
 Available modes and limits come from the server. Requests are queued until a
 subsequent device update, and the reported values do not change until the
 device applies them. The UI accepts whole numbers for numeric settings because

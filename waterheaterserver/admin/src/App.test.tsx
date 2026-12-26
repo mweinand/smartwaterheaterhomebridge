@@ -20,8 +20,37 @@ function withEmptyLogs(fetchDetails: (url: string, options: RequestInit) => Prom
     : fetchDetails(url, options);
 }
 
+class TestWebSocket extends EventTarget {
+  static instances: TestWebSocket[] = [];
+  readonly url: string;
+  readyState = 0;
+
+  constructor(url: string) {
+    super();
+    this.url = url;
+    TestWebSocket.instances.push(this);
+  }
+
+  open() {
+    this.readyState = 1;
+    this.dispatchEvent(new Event('open'));
+  }
+
+  receive(value: unknown) {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }));
+  }
+
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.dispatchEvent(new Event('close'));
+  }
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
+  TestWebSocket.instances = [];
+  vi.stubGlobal('WebSocket', TestWebSocket);
   window.history.replaceState(null, '', '/admin/');
 });
 
@@ -58,6 +87,76 @@ test('retains stale data on failed refresh and recovers on the next poll', async
   await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByText('No water heaters seen yet.')).toBeTruthy();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test('applies valid WebSocket heater updates immediately and ignores invalid messages', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([])));
+  await act(async () => { render(<App />); });
+  expect(screen.getByText('No water heaters seen yet.')).toBeTruthy();
+
+  const socket = TestWebSocket.instances[0];
+  expect(socket?.url).toBe('ws://localhost:3000/updates');
+  await act(async () => {
+    socket?.open();
+    socket?.receive({ type: 'water-heater-updated', summary: {
+      deviceId: 'one', status: 'Electric', setPoint: 125, lastUpdated: '2026-01-02T00:00:00Z',
+    } });
+  });
+  expect(screen.getByText('one')).toBeTruthy();
+  expect(screen.getByText('Electric')).toBeTruthy();
+
+  await act(async () => {
+    socket?.receive({ type: 'water-heater-updated', summary: { deviceId: 'bad' } });
+  });
+  expect(screen.getByText('one')).toBeTruthy();
+  expect(screen.queryByText('bad')).toBeNull();
+});
+
+test('reconciles the full list after an update arrives before the initial request completes', async () => {
+  let resolveInitial: ((value: Response) => void) | undefined;
+  const fetchMock = vi.fn()
+    .mockReturnValueOnce(new Promise<Response>(resolve => { resolveInitial = resolve; }))
+    .mockResolvedValueOnce(response([
+      { deviceId: 'restored', lastUpdated: '2026-01-01T00:00:00Z' },
+      { deviceId: 'one', status: 'Electric', setPoint: 125, lastUpdated: '2026-01-02T00:00:00Z' },
+    ]));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<App />);
+
+  act(() => TestWebSocket.instances[0]?.receive({ type: 'water-heater-updated', summary: {
+    deviceId: 'one', status: 'Electric', setPoint: 125, lastUpdated: '2026-01-02T00:00:00Z',
+  } }));
+  expect(screen.getByText('one')).toBeTruthy();
+
+  await act(async () => { resolveInitial?.(response([])); });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('restored')).toBeTruthy();
+  expect(screen.getByText('one')).toBeTruthy();
+});
+
+test('reconnects after a WebSocket closes', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([])));
+  render(<App />);
+  expect(TestWebSocket.instances).toHaveLength(1);
+
+  act(() => TestWebSocket.instances[0]?.close());
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+
+  expect(TestWebSocket.instances).toHaveLength(2);
+  expect(TestWebSocket.instances[1]?.url).toBe('ws://localhost:3000/updates');
+});
+
+test('uses slow reconciliation polling while the WebSocket is connected', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(response([]));
+  vi.stubGlobal('fetch', fetchMock);
+  await act(async () => { render(<App />); });
+  await act(async () => { TestWebSocket.instances[0]?.open(); });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
   expect(fetchMock).toHaveBeenCalledTimes(3);
 });
 
@@ -224,6 +323,32 @@ test('detail page retains stale data on failed refresh and recovers', async () =
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByText('Electric')).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test('applies detail WebSocket updates immediately', async () => {
+  window.history.replaceState(null, '', '/admin/water-heaters/one');
+  vi.stubGlobal('fetch', withEmptyLogs(vi.fn().mockResolvedValue(response({
+    success: true,
+    data: { deviceId: 'one', lastUpdated: '2026-01-01', mode: 'Hybrid' },
+  }))));
+  await act(async () => { render(<App />); });
+  expect(screen.getByText('Hybrid')).toBeTruthy();
+
+  await act(async () => {
+    TestWebSocket.instances[0]?.receive({
+      type: 'water-heater-updated',
+      details: {
+        success: true,
+        data: { deviceId: 'one', lastUpdated: '2026-01-02', mode: 'Electric', setPoint: 125 },
+        desiredState: {},
+        limits: { setPoint: { min: 60, max: 140 }, updateRate: { min: 30, max: 600 } },
+      },
+    });
+  });
+
+  expect(screen.getByText('Electric')).toBeTruthy();
+  expect(screen.queryByText('Hybrid')).toBeNull();
+  expect(screen.getByRole('rowheader', { name: 'Set point' }).nextElementSibling?.textContent).toBe('125');
 });
 
 test.each([

@@ -5,21 +5,15 @@ import { LOGGER } from '../logger.js';
 import { WaterHeaterStore } from '../water-heater-store.js';
 import type { WaterHeaterDesiredState } from '../waterheater.js';
 import type { ScheduleService } from '../schedule-service.js';
+import { waterHeaterDetails, waterHeaterSummary } from '../water-heater-responses.js';
 
 const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWriter, schedules?: ScheduleService) => {
     const router = express.Router();
 
     router.get('/', async (req, res) => {
         try {
-            const waterHeaters = await waterHeaterStore.getAllWaterHeaters();
-            const waterHeatersResponse = waterHeaters.map(wh => {
-                return {
-                    deviceId: wh.deviceId,
-                    status: wh.state.mode,
-                    setPoint: wh.state.setPoint,
-                    lastUpdated: wh.state.lastUpdated
-                }
-            });
+            const waterHeaters = waterHeaterStore.getAllWaterHeaters();
+            const waterHeatersResponse = waterHeaters.map(waterHeaterSummary);
             res.status(200).json(waterHeatersResponse);
         } catch (error: unknown) {
             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -81,13 +75,7 @@ const WaterHeatersRouter = (waterHeaterStore: WaterHeaterStore, csvWriter: CsvWr
             }
             const result = await csvWriter.withDeviceLock(waterHeater.deviceId, async () => {
                 const schedule = schedules?.reconcile(waterHeater);
-                return {
-                    success: true,
-                    data: waterHeater.toStorage(),
-                    desiredState: { ...waterHeater.desiredState },
-                    limits: waterHeater.getDesiredStateLimits(),
-                    ...(schedule ? { schedule } : {}),
-                };
+                return waterHeaterDetails(waterHeater, schedule);
             });
             res.status(200).json(result);
         } catch (error: unknown) {

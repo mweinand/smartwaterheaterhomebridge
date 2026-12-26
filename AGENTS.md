@@ -31,9 +31,10 @@ described in [plan.md](plan.md) are not implemented yet.
   applies daily-file retention. `src/restore-water-heaters.ts` restores the
   last valid snapshot from each device's newest daily file before listening.
   The heater list remains in memory; CSV logs are the persistent history.
-- `waterheaterserver/admin/` is a separate React/Vite frontend. It polls
-  `GET /water-heaters`; Vite proxies that API to `localhost:8001` in
-  development. `src/routes/admin.ts` serves its built assets at `/admin/`.
+- `waterheaterserver/admin/` is a separate React/Vite frontend. It uses
+  `/updates` WebSocket pushes after ingest and periodically reconciles against
+  the REST API; Vite proxies both endpoints to `localhost:8001` in development.
+  `src/routes/admin.ts` serves its built assets at `/admin/`.
 
 ## Development and verification
 

@@ -7,6 +7,10 @@ export default defineConfig({
   server: {
     proxy: {
       '/water-heaters': 'http://localhost:8001',
+      '/updates': {
+        target: 'ws://localhost:8001',
+        ws: true,
+      },
     },
   },
   test: {

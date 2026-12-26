@@ -1,5 +1,5 @@
 import { formatDate } from './formatDate';
-import { usePolling } from './usePolling';
+import { useLiveData } from './useLiveData';
 
 type WaterHeater = {
   deviceId: string;
@@ -22,14 +22,29 @@ function parseWaterHeaters(value: unknown): WaterHeater[] {
   return value as WaterHeater[];
 }
 
+function applyWaterHeaterUpdate(current: WaterHeater[] | null, value: unknown): WaterHeater[] | null {
+  if (typeof value !== 'object' || value === null || !('type' in value)
+    || value.type !== 'water-heater-updated' || !('summary' in value)) {
+    throw new Error('Invalid water heater update');
+  }
+  const [updated] = parseWaterHeaters([value.summary]);
+  if (!updated) throw new Error('Invalid water heater update');
+  if (current === null) return [updated];
+  const existing = current.findIndex(heater => heater.deviceId === updated.deviceId);
+  if (existing < 0) return [...current, updated];
+  return current.map((heater, index) => index === existing ? updated : heater);
+}
+
 export function WaterHeaterList() {
-  const { data: heaters, error } = usePolling('/water-heaters', parseWaterHeaters);
+  const { data: heaters, error } = useLiveData('/water-heaters', parseWaterHeaters, {
+    applyUpdate: applyWaterHeaterUpdate,
+  });
 
   return (
     <main>
       <header>
         <h1>Water heaters</h1>
-        <p>Devices restored from logs or seen by this server. Refreshes 20 seconds after each request.</p>
+        <p>Devices restored from logs or seen by this server. Updates arrive when devices report.</p>
       </header>
       {error && (
         <p role="alert" className="error">

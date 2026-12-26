@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatDate } from './formatDate';
-import { usePolling } from './usePolling';
+import { useLiveData } from './useLiveData';
 import { DesiredStateControls, type DesiredState, type DesiredStateLimits } from './DesiredStateControls';
 
 type FieldValue = string | number | string[];
@@ -211,7 +211,17 @@ function ScheduleDetails({ schedule }: { schedule: Schedule }) {
 export function Details({ deviceId }: { deviceId: string }) {
   const url = `/water-heaters/${encodeURIComponent(deviceId)}`;
   const parseDetailResponse = useCallback((value: unknown) => parseHeaterDetails(value, deviceId), [deviceId]);
-  const { data, error } = usePolling(url, parseDetailResponse, 'Water heater not found');
+  const applyDetailUpdate = useCallback((current: ReturnType<typeof parseHeaterDetails> | null, value: unknown) => {
+    if (typeof value !== 'object' || value === null || !('type' in value)
+      || value.type !== 'water-heater-updated' || !('details' in value)) {
+      throw new Error('Invalid water heater update');
+    }
+    return parseHeaterDetails(value.details, deviceId);
+  }, [deviceId]);
+  const { data, error } = useLiveData(url, parseDetailResponse, {
+    notFoundMessage: 'Water heater not found',
+    applyUpdate: applyDetailUpdate,
+  });
   const heater = data?.heater ?? null;
 
   return (
@@ -219,7 +229,7 @@ export function Details({ deviceId }: { deviceId: string }) {
       <header>
         <p><a href="/admin/">All water heaters</a></p>
         <h1>Water heater: {deviceId}</h1>
-        <p>Data received by this server since it started. Refreshes 20 seconds after each request.</p>
+        <p>Data received by this server since it started. Updates arrive when the device reports.</p>
       </header>
       {error && (
         <p role="alert" className="error">
